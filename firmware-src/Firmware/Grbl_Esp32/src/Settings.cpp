@@ -434,6 +434,17 @@ Error StringSetting::setStringValue(char* s) {
     return Error::Ok;
 }
 
+Error StringSetting::setEmptyValue() {
+    _currentValue = "";
+    if (_storedValue != _currentValue) {
+        if (nvs_set_str(_handle, _keyName, "")) {
+            return Error::NvsSetFailed;
+        }
+        _storedValue = _currentValue;
+    }
+    return Error::Ok;
+}
+
 Error StringSetting::mks_setStringValue(char* s) {  
     if (_minLength && _maxLength && (strlen(s) < _minLength || strlen(s) > _maxLength)) {
         return Error::BadNumberFormat;

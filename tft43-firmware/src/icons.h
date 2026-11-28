@@ -29,6 +29,8 @@ enum {
   ICON_DOWN,
   ICON_LEFT,
   ICON_RIGHT,
+  ICON_LOCK,
+  ICON_HOTSPOT,
   ICON_COUNT
 };
 extern const uint8_t icon_data[ICON_COUNT][288];

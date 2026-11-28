@@ -6,7 +6,8 @@
 //   Files   SD card list on the DLC32, run with confirmation            (MKS "Carve"/"inFile")
 //   Tool    spindle on/off and speed, coolant, spindle override          (MKS "Power"/"Tool")
 //   Code    G-code console: log, current job line, keyboard to send      (new)
-//   Setup   touch calibration, controller reset, WiFi, buzzer, about    (MKS "Settings"/"WiFi")
+//   Setup   touch calibration, controller reset, buzzer, about          (MKS "Settings")
+//   Network WiFi status, scan and join a network, hotspot, WiFi off      (MKS "WiFi")
 #include <stdio.h>
 #include <string.h>
 #include "board.h"
@@ -44,7 +45,7 @@ static int pressed = -1;
 
 enum {
   B_NONE,
-  B_NAV0, B_NAV1, B_NAV2, B_NAV3, B_NAV4, B_NAV5,
+  B_NAV0, B_NAV1, B_NAV2, B_NAV3, B_NAV4, B_NAV5, B_NAV6,
   // DRO
   B_ZERO_X, B_ZERO_Y, B_ZERO_Z, B_UNLOCK, B_HOME, B_PAUSE, B_RESUME, B_STOP, B_FEED_MINUS, B_FEED_PLUS,
   // Move
@@ -58,9 +59,10 @@ enum {
   // Code
   B_KEYBOARD, B_CLEAR_LOG,
   // Setup
-  B_CALIBRATE, B_RESET, B_WIFI, B_BUZZER, B_SETTINGS_REPORT,
-  // WiFi
-  B_SSID, B_PASS, B_CONNECT, B_GET_IP, B_BACK,
+  B_CALIBRATE, B_RESET, B_BUZZER, B_SETTINGS_REPORT,
+  // Network
+  B_CONNECT, B_NET_SCAN, B_NET_OTHER, B_NET_AP, B_NET_OFF, B_NET_UP, B_NET_DOWN,
+  B_AP0, B_AP1, B_AP2, B_AP3, B_AP4,
   // overlays
   B_OK, B_CANCEL, B_KEY,  // B_KEY + index for keyboard keys
 };
@@ -109,7 +111,8 @@ static void draw_button(const button_t * b, bool down)
   if (iw + gap + tw > b->w - 8) { f = &font_small; tw = gfx_text_width(f, b->label); }
   uint16_t icol = (b->style == ST_TAB_ACTIVE) ? C_ACCENT : fg;
   int d = down ? 1 : 0;
-  if (iw && tw && (iw + gap + tw > b->w - 4 || (b->w < 56 && b->h >= 40))) {
+  bool tab = b->style == ST_TAB || b->style == ST_TAB_ACTIVE;
+  if (iw && tw && (tab || iw + gap + tw > b->w - 4 || (b->w < 56 && b->h >= 40))) {
     // too narrow for icon + label side by side: stack them if tall enough, else icon only
     if (b->h >= 40 && gfx_text_width(&font_small, b->label) <= b->w - 4) {
       f = &font_small;
@@ -163,6 +166,12 @@ static kb_target_t kb_target;
 static char kb_buf[64];
 static bool kb_shift, kb_sym;
 static char wifi_ssid[33], wifi_pass[65];
+static int ap_top;                  // first network shown in the list
+static uint32_t aps_seq_seen;
+static uint32_t net_polled_at, scan_asked_at;
+static int scan_retries;            // re-ask while the controller's scan is still running
+static bool net_waiting;            // joined / switched mode, waiting for the result
+static bool net_join_sta;           // ... and it was a join (not hotspot / off)
 
 // dynamic field cache (only redraw what changed)
 static char cache[24][48];
@@ -290,17 +299,18 @@ static void draw_bar(void)
 }
 
 // ---------------------------------------------------------------- navigation
-static const struct { int icon; const char * label; } tabs[6] = {
-  {ICON_DRO, "DRO"}, {ICON_MOVE, "Jog"}, {ICON_FILES, "Files"},
-  {ICON_SPINDLE, "Tool"}, {ICON_CONSOLE, "Code"}, {ICON_SETTINGS, "Setup"},
+#define NTABS 7
+static const struct { int icon; const char * label; } tabs[NTABS] = {
+  {ICON_DRO, "DRO"}, {ICON_MOVE, "Jog"}, {ICON_FILES, "Files"}, {ICON_SPINDLE, "Tool"},
+  {ICON_CONSOLE, "Code"}, {ICON_SETTINGS, "Setup"}, {ICON_WIFI, "Network"},
 };
 
 static void nav_layout(void)
 {
-  int active = screen == SCR_WIFI ? SCR_SETUP : (int)screen;
-  for (int i = 0; i < 6; i++) {
-    add(i * 80, NAV_Y, 80, NAV_H, B_NAV0 + i, tabs[i].icon, tabs[i].label, C_TAB, true);
-    last()->style = (i == active) ? ST_TAB_ACTIVE : ST_TAB;
+  for (int i = 0; i < NTABS; i++) {
+    int x = i * LCD_WIDTH / NTABS, w = (i + 1) * LCD_WIDTH / NTABS - x;
+    add(x, NAV_Y, w, NAV_H, B_NAV0 + i, tabs[i].icon, tabs[i].label, C_TAB, true);
+    last()->style = (i == (int)screen) ? ST_TAB_ACTIVE : ST_TAB;
   }
 }
 
@@ -609,7 +619,7 @@ static void code_dynamic(void)
 static void setup_layout(void)
 {
   add(4, TOP, 232, 44, B_CALIBRATE, ICON_DRO, "Calibrate touch", C_BUTTON, true);
-  add(244, TOP, 232, 44, B_WIFI, ICON_WIFI, "WiFi", C_BUTTON, grbl.connected);
+  add(244, TOP, 232, 44, B_NAV0 + SCR_NET, ICON_WIFI, "Network", C_BUTTON, true);
   add(4, TOP + 52, 232, 44, B_BUZZER, -1, buzzer_on ? "Key sound: on" : "Key sound: off", C_BUTTON, true);
   add(244, TOP + 52, 232, 44, B_RESET, ICON_POWER, "Reset controller", C_RED, grbl.connected);
 }
@@ -628,32 +638,158 @@ static void setup_dynamic(void)
   if (changed(2, s)) ptext(TOP + 106, 84, C_PANEL, &font_small, 14, TOP + 154, 450, 18, ALIGN_LEFT, s, C_DIM);
 }
 
-static void wifi_layout(void)
+// ---------------------------------------------------------------- Network
+// Left: status panel + Scan / Other / Hotspot / Off. Right: networks found by the controller.
+#define NET_LX   4
+#define NET_LW   200
+#define AP_X     210
+#define AP_W     222
+#define AP_ROWS  5
+#define AP_ROW_H 38
+
+static bool net_busy(void) { return net_waiting || !strcmp(grbl.net_state, "connecting"); }
+static bool net_can_change(void) { return grbl.connected && !job_active() && !net_busy(); }
+
+static void net_layout(void)
 {
-  add(4, TOP, 300, 44, B_SSID, ICON_WIFI, "Network name", C_BUTTON, true);
-  add(4, TOP + 50, 300, 44, B_PASS, ICON_KEYBOARD, "Password", C_BUTTON, true);
-  add(312, TOP, 164, 44, B_GET_IP, ICON_REFRESH, "Show IP", C_BUTTON, grbl.connected);
-  add(312, TOP + 50, 164, 44, B_CONNECT, ICON_PLAY, "Connect", C_GREEN, grbl.connected && wifi_ssid[0]);
-  add(4, 182, 110, 42, B_BACK, ICON_BACK, "Back", C_BUTTON, true);
+  bool ok = net_can_change();
+  for (int r = 0; r < AP_ROWS && ap_top + r < grbl.ap_count; r++) {
+    add(AP_X, TOP + r * AP_ROW_H, AP_W, AP_ROW_H - 4, B_AP0 + r, -1, "", C_BG, ok);
+    last()->style = ST_HIDDEN;  // drawn as a list row
+  }
+  add(436, TOP, 40, 92, B_NET_UP, ICON_UP, "", C_BUTTON, ap_top > 0);
+  add(436, TOP + 98, 40, 92, B_NET_DOWN, ICON_DOWN, "", C_BUTTON, ap_top + AP_ROWS < grbl.ap_count);
+  add(NET_LX, TOP + 104, 98, 40, B_NET_SCAN, ICON_REFRESH, "Scan", C_BUTTON,
+      grbl.connected && !job_active() && !grbl.net_unsupported && !net_busy());
+  add(NET_LX + 102, TOP + 104, 98, 40, B_NET_OTHER, ICON_KEYBOARD, "Other", C_BUTTON, ok);
+  add(NET_LX, TOP + 150, 98, 40, B_NET_AP, ICON_HOTSPOT, "Hotspot", C_BUTTON, ok && !grbl.net_unsupported);
+  add(NET_LX + 102, TOP + 150, 98, 40, B_NET_OFF, ICON_POWER, "Off", C_RED, ok && !grbl.net_unsupported);
 }
 
-static void wifi_static(void)
+static void signal_bars(int x, int y, int pct, uint16_t on, uint16_t off)
 {
-  gfx_inset(4, TOP + 100, 472, 44, 8, C_PANEL, C_BG);
-  gfx_text(&font_small, 122, 194, "Connect saves the network and", C_DIM, C_BG);
-  gfx_text(&font_small, 122, 210, "restarts the controller", C_DIM, C_BG);
+  int lit = pct >= 75 ? 4 : pct >= 50 ? 3 : pct >= 25 ? 2 : pct > 0 ? 1 : 0;
+  for (int i = 0; i < 4; i++) {
+    int h = 5 + i * 4;
+    gfx_fill(x + i * 6, y + 20 - h, 4, h, i < lit ? on : off);
+  }
 }
 
-static void wifi_dynamic(void)
+static void draw_ap_row(int r)
 {
-  char s[64], stars[24];
-  size_t n = strlen(wifi_pass);
-  memset(stars, '*', n < sizeof(stars) - 1 ? n : sizeof(stars) - 1);
-  stars[n < sizeof(stars) - 1 ? n : sizeof(stars) - 1] = 0;
-  snprintf(s, sizeof(s), "%.20s / %s", wifi_ssid[0] ? wifi_ssid : "(no network)", n ? stars : "(no password)");
-  if (changed(2, s)) ptext(TOP + 100, 44, C_PANEL, &font_small, 14, TOP + 104, 456, 18, ALIGN_LEFT, s, C_TEXT);
-  snprintf(s, sizeof(s), "IP address: %s", grbl.ip[0] ? grbl.ip : "tap Show IP");
-  if (changed(3, s)) ptext(TOP + 100, 44, C_PANEL, &font_small, 14, TOP + 122, 456, 18, ALIGN_LEFT, s, C_DIM);
+  int i = ap_top + r;
+  int y = TOP + r * AP_ROW_H;
+  gfx_fill(AP_X, y, AP_W, AP_ROW_H - 2, C_BG);
+  if (i >= grbl.ap_count) return;
+  bool cur = !strcmp(grbl.aps[i].ssid, grbl.net_ssid) && !strcmp(grbl.net_state, "connected");
+  uint16_t base = cur ? C_ACCENT : C_PANEL, t, b;
+  if (cur) { gfx_bevel(AP_X, y, AP_W, AP_ROW_H - 4, 6, base, C_BG, false); gfx_bevel_face(base, false, &t, &b); }
+  else { gfx_inset(AP_X, y, AP_W, AP_ROW_H - 4, 6, base, C_BG); t = gfx_darken(base, 40); b = gfx_lighten(base, 12); }
+  uint16_t fg = cur ? C_WHITE : C_TEXT;
+  signal_bars(AP_X + 8, y + 7, grbl.aps[i].signal, cur ? C_WHITE : C_GREEN, gfx_darken(base, 70));
+  char n[24];
+  snprintf(n, sizeof(n), "%.16s", grbl.aps[i].ssid);
+  gfx_text_on(&font_small, AP_X + 38, y + (AP_ROW_H - 4 - font_small.h) / 2, n, fg, t, b, y, AP_ROW_H - 4);
+  if (grbl.aps[i].locked)
+    gfx_icon(ICON_LOCK, AP_X + AP_W - 30, y + (AP_ROW_H - 4 - ICON_SIZE) / 2, cur ? C_WHITE : C_DIM, t, b, y, AP_ROW_H - 4);
+}
+
+static void net_list_draw(void)
+{
+  for (int r = 0; r < AP_ROWS; r++) draw_ap_row(r);
+}
+
+static void net_static(void)
+{
+  gfx_inset(NET_LX, TOP, NET_LW, 98, 8, C_PANEL, C_BG);
+  plabel(TOP, 98, C_PANEL, &font_small, NET_LX + 10, TOP + 5, "WiFi", C_DIM);
+  net_list_draw();
+}
+
+static void net_dynamic(void)
+{
+  char s[48];
+  const char * st;
+  uint16_t col = C_TEXT;
+  if (!grbl.connected) { st = "No link"; col = C_DIM; }
+  else if (grbl.net_unsupported) { st = "Old controller fw"; col = C_ORANGE; }
+  else if (net_busy()) { st = "Connecting..."; col = C_YELLOW; }
+  else if (!grbl.net_have) { st = "Checking..."; col = C_DIM; }
+  else if (!strcmp(grbl.net_state, "connected")) { st = "Connected"; col = C_GREEN; }
+  else if (!strcmp(grbl.net_state, "ap")) { st = "Hotspot on"; col = C_ACCENT; }
+  else if (!strcmp(grbl.net_state, "off")) { st = "Off"; col = C_DIM; }
+  else { st = "Not connected"; col = C_ORANGE; }
+  if (changed(2, st)) ptext(TOP, 98, C_PANEL, &font_small, NET_LX + 52, TOP + 5, NET_LW - 60, 18, ALIGN_RIGHT, st, col);
+
+  bool show = grbl.connected && grbl.net_have && !grbl.net_unsupported && strcmp(grbl.net_state, "off");
+  bool has_ip = show && (!strcmp(grbl.net_state, "connected") || !strcmp(grbl.net_state, "ap"));
+  snprintf(s, sizeof(s), "%.20s", grbl.net_unsupported ? "Flash the tft43" : show ? grbl.net_ssid : "");
+  if (changed(3, s)) ptext(TOP, 98, C_PANEL, &font_small, NET_LX + 10, TOP + 27, NET_LW - 20, 18, ALIGN_LEFT, s, C_TEXT);
+  snprintf(s, sizeof(s), "%s%.15s", grbl.net_unsupported ? "" : has_ip ? "IP " : "",
+           grbl.net_unsupported ? "DLC32 build" : has_ip ? grbl.ip : "");
+  if (changed(4, s)) ptext(TOP, 98, C_PANEL, &font_small, NET_LX + 10, TOP + 49, NET_LW - 20, 18, ALIGN_LEFT, s, C_DIM);
+  if (show && !strcmp(grbl.net_state, "connected")) snprintf(s, sizeof(s), "Signal %d%%", grbl.net_signal);
+  else if (show && !strcmp(grbl.net_state, "ap")) snprintf(s, sizeof(s), "Join it to set up");
+  else s[0] = 0;
+  if (changed(5, s)) ptext(TOP, 98, C_PANEL, &font_small, NET_LX + 10, TOP + 71, NET_LW - 20, 18, ALIGN_LEFT, s, C_DIM);
+
+  const char * m = grbl.ap_count ? "" : !grbl.connected ? "" : grbl.net_unsupported ? "" :
+                   (grbl.scan_busy || scan_retries) ? "Scanning..." : grbl.aps_seq ? "No networks found" : "Tap Scan";
+  if (changed(6, m) && !grbl.ap_count) gfx_text_box(&font_small, AP_X, TOP + 80, AP_W, 20, ALIGN_CENTER, m, C_DIM, C_BG);
+}
+
+static void net_scan(void)
+{
+  scan_retries = 10;
+  scan_asked_at = millis();
+  grbl_send("$Net/Scan");
+}
+
+// Background requests while the Network screen is open: status every 3 s (1 s while joining),
+// and re-ask for the scan result while the controller is still scanning.
+static void net_poll(void)
+{
+  if (!grbl.connected || job_active() || grbl.net_unsupported || !grbl_idle_queue()) return;
+  uint32_t now = millis();
+  if (grbl.scan_busy && scan_retries > 0 && now - scan_asked_at > 1500) {
+    scan_retries--;
+    scan_asked_at = now;
+    grbl_send("$Net/Scan");
+    return;
+  }
+  if (!grbl.scan_busy) scan_retries = 0;
+  if (now - net_polled_at > (net_busy() ? 1000u : 3000u)) {
+    net_polled_at = now;
+    grbl_send("$Net/Status");
+  }
+}
+
+static void net_join(void)
+{
+  char cmd[128];
+  if (grbl.net_unsupported) {  // controller without $Net/...: save and restart it
+    snprintf(cmd, sizeof(cmd), "[ESP100]%s", wifi_ssid); grbl_send(cmd);
+    snprintf(cmd, sizeof(cmd), "[ESP101]%s", wifi_pass); grbl_send(cmd);
+    grbl_send("[ESP110]STA");
+    grbl_send("[ESP444]RESTART");
+    return;
+  }
+  snprintf(cmd, sizeof(cmd), "$Net/SSID=%s", wifi_ssid); grbl_send(cmd);
+  snprintf(cmd, sizeof(cmd), "$Net/Pass=%s", wifi_pass); grbl_send(cmd);
+  grbl_send("$Net/Reconnect=STA");
+  net_waiting = true;
+  net_join_sta = true;
+  net_polled_at = millis();
+}
+
+static void net_mode(const char * mode)
+{
+  char cmd[32];
+  snprintf(cmd, sizeof(cmd), "$Net/Reconnect=%s", mode);
+  grbl_send(cmd);
+  net_waiting = true;
+  net_join_sta = false;
+  net_polled_at = millis();
 }
 
 // ---------------------------------------------------------------- overlays
@@ -737,8 +873,19 @@ static void keyboard_done(void)
 {
   switch (kb_target) {
     case KB_GCODE: if (kb_buf[0]) grbl_send(kb_buf); break;
-    case KB_SSID: strncpy(wifi_ssid, kb_buf, sizeof(wifi_ssid) - 1); break;
-    case KB_PASS: strncpy(wifi_pass, kb_buf, sizeof(wifi_pass) - 1); break;
+    case KB_SSID:
+      if (!kb_buf[0]) break;
+      snprintf(wifi_ssid, sizeof(wifi_ssid), "%.32s", kb_buf);
+      open_keyboard(KB_PASS, "");  // then the password (leave empty for an open network)
+      return;
+    case KB_PASS: {
+      snprintf(wifi_pass, sizeof(wifi_pass), "%s", kb_buf);
+      size_t n = strlen(wifi_pass);
+      if (n > 0 && n < 8) { overlay = OV_NONE; ask("Password too short", "WiFi passwords have 8 or more characters", B_NONE, C_BUTTON); return; }
+      overlay = OV_NONE;
+      ask("Join this network?", wifi_ssid, B_CONNECT, C_GREEN);
+      return;
+    }
   }
   overlay = OV_NONE;
 }
@@ -793,25 +940,25 @@ static void confirmed(uint8_t action)
       stop_pending = true;
       stop_at = millis();
       break;
-    case B_CONNECT: {
-      char cmd[128];
-      snprintf(cmd, sizeof(cmd), "[ESP100]%s", wifi_ssid); grbl_send(cmd);
-      snprintf(cmd, sizeof(cmd), "[ESP101]%s", wifi_pass); grbl_send(cmd);
-      grbl_send("[ESP110]STA");
-      grbl_send("[ESP444]RESTART");
-      break;
-    }
+    case B_CONNECT: net_join(); break;
+    case B_NET_AP: net_mode("AP"); break;
+    case B_NET_OFF: net_mode("OFF"); break;
   }
 }
 
 static void on_button(uint8_t id)
 {
   if (id >= B_KEY) { key(id - B_KEY); return; }
-  if (id >= B_NAV0 && id <= B_NAV5) {
+  if (id >= B_NAV0 && id <= B_NAV6) {
     screen_t s = (screen_t)(id - B_NAV0);
     ui_show(s);
     if (s == SCR_FILES && grbl.file_count == 0 && grbl.connected) grbl_send("$SD/List");
     if (s == SCR_TOOL && grbl.spindle_max == 0 && can_move()) grbl_send("$$");
+    if (s == SCR_NET && grbl.connected && !job_active()) {
+      net_polled_at = millis();
+      grbl_send("$Net/Status");
+      if (!grbl.ap_count) net_scan();
+    }
     return;
   }
   switch (id) {
@@ -865,26 +1012,44 @@ static void on_button(uint8_t id)
     case B_KEYBOARD: open_keyboard(KB_GCODE, ""); break;
     case B_CLEAR_LOG: grbl_log_clear(); break;
     case B_CALIBRATE: ui_request_calibration = true; break;
-    case B_WIFI: ui_show(SCR_WIFI); if (!grbl.ip[0]) grbl_send("[ESP111]"); break;
     case B_BUZZER: buzzer_on = !buzzer_on; break;
     case B_RESET: ask("Reset the controller?", "Stops any motion and clears the queue", B_RESET, C_RED); break;
-    case B_SSID: open_keyboard(KB_SSID, wifi_ssid); break;
-    case B_PASS: open_keyboard(KB_PASS, wifi_pass); break;
-    case B_GET_IP: grbl.ip[0] = 0; grbl_send("[ESP111]"); break;
-    case B_CONNECT: ask("Join this network?", wifi_ssid, B_CONNECT, C_GREEN); break;
-    case B_BACK: ui_show(SCR_SETUP); break;
+    case B_NET_SCAN: net_scan(); break;
+    case B_NET_OTHER: open_keyboard(KB_SSID, ""); break;
+    case B_NET_AP: ask("Start the hotspot?", "The controller makes its own WiFi network", B_NET_AP, C_GREEN); break;
+    case B_NET_OFF: ask("Turn WiFi off?", "Web and network access stop until turned on", B_NET_OFF, C_RED); break;
+    case B_NET_UP: ap_top -= AP_ROWS; if (ap_top < 0) ap_top = 0; break;
+    case B_NET_DOWN: ap_top += AP_ROWS; break;
+    case B_AP0: case B_AP1: case B_AP2: case B_AP3: case B_AP4: {
+      int i = ap_top + (id - B_AP0);
+      if (i >= grbl.ap_count) break;
+      snprintf(wifi_ssid, sizeof(wifi_ssid), "%s", grbl.aps[i].ssid);
+      wifi_pass[0] = 0;
+      if (grbl.aps[i].locked) open_keyboard(KB_PASS, "");
+      else ask("Join this network?", wifi_ssid, B_CONNECT, C_GREEN);
+      break;
+    }
     case B_OK: overlay = OV_NONE; confirmed(confirm_action); break;
     case B_CANCEL: overlay = OV_NONE; break;
   }
 }
 
 // ---------------------------------------------------------------- framework
+static uint32_t net_current_key(void)  // which network is highlighted as joined
+{
+  if (screen != SCR_NET || strcmp(grbl.net_state, "connected")) return 0;
+  uint32_t h = 5381;
+  for (const char * p = grbl.net_ssid; *p; p++) h = h * 33 + (uint8_t)*p;
+  return h;
+}
+
 static uint32_t make_key(void)
 {
   uint32_t k = screen;
   uint32_t v[] = {overlay, grbl.connected, grbl.state, job_active(), step_sel, feed_sel, (uint32_t)file_top,
                   (uint32_t)(file_sel + 1), grbl.files_loading, grbl.files_seq, grbl.spindle_on, grbl.flood,
-                  (uint32_t)spin_pct, buzzer_on, kb_shift, kb_sym, (uint32_t)kb_target, wifi_ssid[0] != 0};
+                  (uint32_t)spin_pct, buzzer_on, kb_shift, kb_sym, (uint32_t)kb_target, (uint32_t)ap_top, grbl.aps_seq,
+                  grbl.net_unsupported, net_busy(), (uint32_t)grbl.ap_count, net_current_key()};
   for (unsigned i = 0; i < sizeof(v) / sizeof(v[0]); i++) k = k * 31 + v[i];
   return k;
 }
@@ -901,7 +1066,7 @@ static void build_layout(void)
     case SCR_TOOL: tool_layout(); break;
     case SCR_CONSOLE: code_layout(); break;
     case SCR_SETUP: setup_layout(); break;
-    case SCR_WIFI: wifi_layout(); break;
+    case SCR_NET: net_layout(); break;
   }
   nav_layout();
 }
@@ -917,7 +1082,7 @@ static void draw_static(void)
     case SCR_TOOL: tool_static(); break;
     case SCR_CONSOLE: code_static(); break;
     case SCR_SETUP: setup_static(); break;
-    case SCR_WIFI: wifi_static(); break;
+    case SCR_NET: net_static(); break;
   }
 }
 
@@ -935,6 +1100,9 @@ static void redraw(void)
     draw_static();
   } else if (overlay == OV_NONE && screen == SCR_FILES) {
     files_static();  // selection or page changed
+  } else if (overlay == OV_NONE && screen == SCR_NET) {
+    net_list_draw();  // new scan, page or current network changed
+    cache[6][0] = (char)0xFF;
   }
   build_layout();
   // clear areas of buttons that went away: redraw the content background under all buttons first
@@ -984,6 +1152,26 @@ void ui_step(bool down, int x, int y)
     file_top = 0;
   }
   if (file_top >= grbl.file_count) file_top = 0;
+  if (grbl.aps_seq != aps_seq_seen) { aps_seq_seen = grbl.aps_seq; ap_top = 0; }
+  if (ap_top >= grbl.ap_count) ap_top = 0;
+  // joining: done once the controller reports something other than "connecting" after the request
+  static uint32_t net_seq_at_join;
+  if (!net_waiting) net_seq_at_join = grbl.net_seq;
+  else if (grbl.net_seq != net_seq_at_join && strcmp(grbl.net_state, "connecting")) {
+    // first status after the reconnect request may still predate it: need two fresh replies
+    static int fresh;
+    if (++fresh >= 2) {
+      net_waiting = false;
+      fresh = 0;
+      char m[64];
+      if (net_join_sta && !strcmp(grbl.net_state, "connected")) snprintf(m, sizeof(m), "WiFi: joined %.24s", grbl.net_ssid);
+      else if (net_join_sta) snprintf(m, sizeof(m), "Could not join %.20s", wifi_ssid);
+      else m[0] = 0;
+      if (m[0]) grbl_set_msg(m, !strcmp(grbl.net_state, "connected") ? false : true);
+    }
+    net_seq_at_join = grbl.net_seq;
+  }
+  if (net_waiting && !grbl.connected) net_waiting = false;
   if (overlay == OV_CONFIRM && confirm_action == B_RUN && !can_move()) overlay = OV_NONE;
 
   uint32_t k = make_key();
@@ -1024,6 +1212,6 @@ void ui_step(bool down, int x, int y)
     case SCR_TOOL: tool_dynamic(); break;
     case SCR_CONSOLE: code_dynamic(); break;
     case SCR_SETUP: setup_dynamic(); break;
-    case SCR_WIFI: wifi_dynamic(); break;
+    case SCR_NET: net_poll(); net_dynamic(); break;
   }
 }

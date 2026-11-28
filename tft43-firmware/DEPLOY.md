@@ -224,6 +224,13 @@ Power the machine. Within about 2 seconds of the DLC32 booting:
    shows the current line. Try Pause, Resume, then Stop (asks first; it holds, then resets
    once the machine has stopped).
 9. **Tool tab:** spindle 25 % starts the spindle, Off stops it.
+10. **Network tab:** shows the controller's WiFi state and the networks it can see (tap Scan
+    if the list is empty). Tap your network, type its password, OK, then OK again: the status
+    shows "Connecting..." and then "Connected" with the IP address, without restarting the
+    controller. Open `http://<that IP>` in a browser for the DLC32 web UI. "Hotspot" makes the
+    DLC32 start its own WiFi network (MKS default `MKS_DLC`, password `12345678`) and "Off"
+    turns WiFi off. If the status says "Old controller fw", the DLC32 is not running the
+    `mks_dlc32_v2_1_tft43` build; joining then still works, but the controller restarts.
 
 LaserGRBL / UGS over USB keep working at the same time, and so does the DLC32 web UI.
 

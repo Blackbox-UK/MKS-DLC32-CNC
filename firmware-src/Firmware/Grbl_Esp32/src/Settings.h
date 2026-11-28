@@ -321,6 +321,7 @@ public:
     void        addWebui(WebUI::JSONencoder*);
     Error       setStringValue(char* value);
     Error       mks_setStringValue(char* s);
+    Error       setEmptyValue();  // store "" even if below the minimum length (open WiFi network)
     const char* getStringValue();
     const char* getDefaultString();
 

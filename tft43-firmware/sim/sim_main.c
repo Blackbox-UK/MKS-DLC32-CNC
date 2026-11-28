@@ -62,6 +62,36 @@ static void expect(int cond, const char * what)
   if (!cond) failures++;
 }
 
+// Run until `cmd` has been sent (answering status polls meanwhile), then clear the capture.
+static int wait_for(const char * cmd, int max_ms)
+{
+  for (int t = 0; t < max_ms; t += 10) {
+    if (strstr(sim_tx, cmd)) { sim_txn = 0; sim_tx[0] = 0; return 1; }
+    if (t % 500 == 0) { sim_rx("<Idle|MPos:0.000,0.000,0.000|FS:0,0>\r\n"); }
+    run(10);
+  }
+  printf("FAIL: \"%s\" not sent within %d ms\n", cmd, max_ms);
+  failures++;
+  return 0;
+}
+
+static void reply(const char * lines)  // lines already end in \r\n; "ok" is added
+{
+  sim_rx(lines);
+  sim_rx("ok\r\n");
+  run(40);
+}
+
+static void kb_type(const char * text)  // lower-case letters and digits on the on-screen keyboard
+{
+  static const char * rows[4] = {"1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm.=$"};
+  for (const char * c = text; *c; c++)
+    for (int r = 0; r < 4; r++) {
+      const char * p = strchr(rows[r], *c);
+      if (p) { tap(4 + (int)(p - rows[r]) * 47 + 20, 46 + r * 44 + 20); break; }
+    }
+}
+
 static void shot(const char * dir, const char * name)
 {
   char p[256];
@@ -69,7 +99,7 @@ static void shot(const char * dir, const char * name)
   sim_save_ppm(p);
 }
 
-#define NAV(i) tap((i) * 80 + 40, 250)
+#define NAV(i) tap((i) * 480 / 7 + 34, 250)
 #define TOPY 34
 
 int main(int argc, char ** argv)
@@ -208,16 +238,63 @@ int main(int argc, char ** argv)
   expect_sent("G0X5\n");
   ack();
 
-  // setup + wifi
+  // setup
   NAV(5);
   shot(out, "12-setup");
+
+  // network: status, scan (busy first), join a locked network, wait for the result
   sim_txn = 0;
-  tap(244 + 116, TOPY + 22);  // WiFi
-  expect_sent("[ESP111]\n");
-  sim_rx("192.168.1.57\r\nok\r\n");
+  NAV(6);
+  expect(wait_for("$Net/Status\n", 500), "Network tab asks for the WiFi status");
+  reply("[NET:STA|disconnected|0|0.0.0.0|MKS_DLC]\r\n");
+  expect(wait_for("$Net/Scan\n", 500), "and starts a scan");
+  reply("[NETSCAN:busy]\r\n");
+  expect(grbl.scan_busy, "scan busy parsed");
+  expect(wait_for("$Net/Scan\n", 2500), "asks again while the controller is scanning");
+  reply("[NETAP:82|1|Workshop]\r\n[NETAP:64|1|BT-Hub-7F2A]\r\n[NETAP:40|0|Guest WiFi]\r\n"
+        "[NETAP:22|1|Neighbour|5G]\r\n[NETSCAN:4]\r\n");
+  expect(grbl.ap_count == 4 && !strcmp(grbl.aps[3].ssid, "Neighbour|5G") && grbl.aps[0].locked && !grbl.aps[2].locked,
+         "4 networks parsed (SSID may contain '|')");
   run(100);
-  expect(!strcmp(grbl.ip, "192.168.1.57"), "IP from [ESP111]");
-  shot(out, "13-wifi");
+  shot(out, "13-network");
+
+  tap(210 + 100, TOPY + 17);  // Workshop (locked) -> password keyboard
+  kb_type("cnc12345");
+  shot(out, "14-net-password");
+  tap(408 + 34, 226 + 21);  // OK -> confirm
+  shot(out, "15-net-join");
+  sim_txn = 0;
+  tap(310, 188);            // OK
+  expect(wait_for("$Net/SSID=Workshop\n", 500), "join sends the SSID");
+  ack();
+  expect(wait_for("$Net/Pass=cnc12345\n", 500), "then the password");
+  ack();
+  expect(wait_for("$Net/Reconnect=STA\n", 500), "then reconnects without a restart");
+  ack();
+  int masked = 0;
+  for (int i = 0; i < LOG_LINES; i++) if (strstr(grbl_log[i].text, "$Net/Pass=********")) masked = 1;
+  int leaked = 0;
+  for (int i = 0; i < LOG_LINES; i++) if (strstr(grbl_log[i].text, "cnc12345")) leaked = 1;
+  expect(masked && !leaked, "password masked in the console log");
+  expect(wait_for("$Net/Status\n", 1500), "polls status while joining");
+  reply("[NET:STA|connecting|0|0.0.0.0|Workshop]\r\n");
+  run(100);
+  shot(out, "16-net-connecting");
+  expect(wait_for("$Net/Status\n", 1500), "keeps polling");
+  reply("[NET:STA|connected|78|192.168.1.57|Workshop]\r\n");
+  expect(wait_for("$Net/Status\n", 1500), "one more fresh status");
+  reply("[NET:STA|connected|78|192.168.1.57|Workshop]\r\n");
+  run(100);
+  expect(!strcmp(grbl.ip, "192.168.1.57") && grbl.net_signal == 78, "IP and signal from $Net/Status");
+  expect(strstr(grbl.msg, "joined Workshop") != NULL, "top bar confirms the join");
+  shot(out, "17-net-connected");
+
+  // older controller firmware without $Net: falls back to [ESP...] + restart
+  expect(wait_for("$Net/Status\n", 4000), "status polled every few seconds");
+  sim_rx("error:3\r\n");
+  run(100);
+  expect(grbl.net_unsupported, "error 3 on $Net/... marks old controller firmware");
+  status("<Idle|MPos:0.000,0.000,0.000|FS:0,0>");
 
   // link loss
   run(3000);

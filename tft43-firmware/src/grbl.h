@@ -9,6 +9,7 @@ typedef enum {
 
 #define MAX_FILES 40
 #define NAME_LEN  48
+#define MAX_APS   20
 
 typedef struct {
   bool connected;
@@ -25,8 +26,21 @@ typedef struct {
   long sd_line;            // current SD line number (DLC32 serial-screen build), 0 = unknown
   char sd_line_text[40];
   float spindle_max;       // $30, 0 until read
-  char ip[20];             // from [ESP111]
+  char ip[20];             // from [ESP111] or $Net/Status
   char version[32];
+
+  // network ($Net/Status and $Net/Scan, DLC32 serial-screen build)
+  bool net_have;           // a [NET:...] status has been received
+  bool net_unsupported;    // controller rejected $Net/... (older firmware): fall back to [ESP...]
+  char net_mode[4];        // STA, AP, OFF
+  char net_state[14];      // connected, connecting, disconnected, ap, off
+  int net_signal;          // %
+  char net_ssid[33];
+  uint32_t net_seq;        // changes on every status
+  bool scan_busy;          // last $Net/Scan said the scan is still running
+  uint32_t aps_seq;        // changes when a new list is complete
+  int ap_count;
+  struct { char ssid[33]; uint8_t signal; bool locked; } aps[MAX_APS];
 
   // last message for the UI, seq changes on every new one
   uint32_t msg_seq;
@@ -48,6 +62,7 @@ void grbl_poll(void);              // call often from the main loop
 bool grbl_send(const char * line); // queue a command line (no newline), false if queue full
 void grbl_realtime(uint8_t c);     // send a real-time command byte now
 bool grbl_idle_queue(void);        // nothing waiting for "ok"
+void grbl_set_msg(const char * s, bool err);  // show a message in the top bar
 
 // Grbl real-time commands
 #define RT_STATUS      '?'

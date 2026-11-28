@@ -423,6 +423,128 @@ Error motor_disable(const char* value, WebUI::AuthenticationLevel auth_level, We
     return Error::Ok;
 }
 
+#if defined(MKS_SERIAL_SCREEN) && defined(ENABLE_WIFI)
+// Network commands for the serial (TFT43) screen. The stock TS24/TS35 UI drives WiFi from
+// its own LVGL task; with a serial screen that task does not run, so the screen uses these.
+//   $Net/Status     -> [NET:<STA|AP|OFF>|<connected|connecting|disconnected|ap|off>|<signal%>|<ip>|<ssid>]
+//   $Net/Scan       -> [NETAP:<signal%>|<0|1 locked>|<ssid>] per network, then [NETSCAN:<n>]
+//                      or [NETSCAN:busy] while the background scan is still running
+//   $Net/SSID=<name>, $Net/Pass=<password> (empty = open network) -> saved station settings
+//   $Net/Reconnect[=STA|AP|OFF] -> sets the radio mode if given, then applies the saved WiFi
+//                      settings in the background without restarting the controller; poll
+//                      $Net/Status until it is no longer "connecting"
+static volatile bool net_reconnecting = false;
+
+static void net_reconnect_task(void* arg) {
+    WebUI::wifi_config.mks_setup();  // blocks up to ~20 s while it connects, then falls back to AP
+    net_reconnecting = false;
+    vTaskDelete(NULL);
+}
+
+static Error net_status(const char* value, WebUI::AuthenticationLevel auth_level, WebUI::ESPResponseStream* out) {
+    wifi_mode_t m = WiFi.getMode();
+    const char* mode  = "OFF";
+    const char* state = "off";
+    int         sig   = 0;
+    String      ip    = "0.0.0.0";
+    String      ssid  = "";
+    if (m == WIFI_MODE_AP || m == WIFI_MODE_APSTA) {
+        mode  = "AP";
+        state = "ap";
+        ip    = WiFi.softAPIP().toString();
+        ssid  = WebUI::wifi_ap_ssid->get();
+    }
+    if (m == WIFI_MODE_STA || (m == WIFI_MODE_APSTA && WiFi.isConnected())) {
+        mode = "STA";
+        ssid = WebUI::wifi_sta_ssid->get();
+        if (WiFi.isConnected()) {
+            state = "connected";
+            sig   = WebUI::wifi_config.getSignal(WiFi.RSSI());
+            ip    = WiFi.localIP().toString();
+            ssid  = WiFi.SSID();
+        } else {
+            state = "disconnected";
+        }
+    }
+    if (net_reconnecting) {
+        state = "connecting";
+    }
+    grbl_sendf(out->client(), "[NET:%s|%s|%d|%s|%s]\r\n", mode, state, sig, ip.c_str(), ssid.c_str());
+    return Error::Ok;
+}
+
+static Error net_scan(const char* value, WebUI::AuthenticationLevel auth_level, WebUI::ESPResponseStream* out) {
+    if (net_reconnecting) {
+        grbl_send(out->client(), "[NETSCAN:busy]\r\n");
+        return Error::Ok;
+    }
+    int n = WiFi.scanComplete();
+    if (n == WIFI_SCAN_FAILED) {  // -2: not started
+        WiFi.scanNetworks(true);
+        grbl_send(out->client(), "[NETSCAN:busy]\r\n");
+        return Error::Ok;
+    }
+    if (n == WIFI_SCAN_RUNNING) {
+        grbl_send(out->client(), "[NETSCAN:busy]\r\n");
+        return Error::Ok;
+    }
+    int shown = 0;
+    for (int i = 0; i < n && shown < 20; ++i) {
+        String ssid = WiFi.SSID(i);
+        if (ssid.length() == 0) {
+            continue;  // hidden network
+        }
+        grbl_sendf(out->client(),
+                   "[NETAP:%d|%d|%s]\r\n",
+                   (int)WebUI::wifi_config.getSignal(WiFi.RSSI(i)),
+                   WiFi.encryptionType(i) != WIFI_AUTH_OPEN ? 1 : 0,
+                   ssid.c_str());
+        shown++;
+    }
+    grbl_sendf(out->client(), "[NETSCAN:%d]\r\n", shown);
+    WiFi.scanDelete();
+    WiFi.scanNetworks(true);  // keep a fresh list ready for the next request
+    return Error::Ok;
+}
+
+static Error net_ssid(const char* value, WebUI::AuthenticationLevel auth_level, WebUI::ESPResponseStream* out) {
+    if (!value || !*value) {
+        return Error::InvalidValue;
+    }
+    return WebUI::wifi_sta_ssid->setStringValue((char*)value);
+}
+
+static Error net_pass(const char* value, WebUI::AuthenticationLevel auth_level, WebUI::ESPResponseStream* out) {
+    if (!value || !*value) {
+        return WebUI::wifi_sta_password->setEmptyValue();  // open network
+    }
+    return WebUI::wifi_sta_password->setStringValue((char*)value);
+}
+
+static Error net_reconnect(const char* value, WebUI::AuthenticationLevel auth_level, WebUI::ESPResponseStream* out) {
+    if (value && *value) {
+        char mode[8];
+        strncpy(mode, !strcasecmp(value, "OFF") ? "NONE" : value, sizeof(mode) - 1);  // STA, AP or OFF
+        mode[sizeof(mode) - 1] = '\0';
+        for (char* c = mode; *c; c++) {
+            *c = toupper(*c);
+        }
+        Error err = WebUI::wifi_radio_mode->setStringValue(mode);
+        if (err != Error::Ok) {
+            return err;
+        }
+    }
+    if (!net_reconnecting) {
+        net_reconnecting = true;
+        if (xTaskCreatePinnedToCore(net_reconnect_task, "netReconnect", 4096, NULL, 1, NULL, 0) != pdPASS) {
+            net_reconnecting = false;
+            return Error::InvalidStatement;
+        }
+    }
+    return Error::Ok;
+}
+#endif
+
 // Commands use the same syntax as Settings, but instead of setting or
 // displaying a persistent value, a command causes some action to occur.
 // That action could be anything, from displaying a run-time parameter
@@ -462,6 +584,13 @@ void make_grbl_commands() {
     new GrblCommand("I", "Build/Info", get_report_build_info, idleOrAlarm);
     new GrblCommand("N", "GCode/StartupLines", report_startup_lines, idleOrAlarm);
     new GrblCommand("RST", "Settings/Restore", restore_settings, idleOrAlarm, WA);
+#if defined(MKS_SERIAL_SCREEN) && defined(ENABLE_WIFI)
+    new GrblCommand("NS", "Net/Status", net_status, anyState);
+    new GrblCommand("NSC", "Net/Scan", net_scan, anyState);
+    new GrblCommand("NSI", "Net/SSID", net_ssid, idleOrAlarm, WA);
+    new GrblCommand("NPW", "Net/Pass", net_pass, idleOrAlarm, WA);
+    new GrblCommand("NR", "Net/Reconnect", net_reconnect, idleOrAlarm, WA);
+#endif
 };
 
 // normalize_key puts a key string into canonical form -

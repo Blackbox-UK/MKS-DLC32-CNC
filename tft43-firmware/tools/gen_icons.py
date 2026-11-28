@@ -113,6 +113,21 @@ def icon_unlock(d):
     d.ellipse([10.5 * K, 14.5 * K, 13.5 * K, 17.5 * K], fill=0)
 
 
+def icon_lock(d):
+    rect(d, 4, 11, 20, 22, fill=True)
+    d.arc([7 * K, 3 * K, 17 * K, 17 * K], 180, 360, fill=255, width=int(W))
+    line(d, [(7.2, 10), (7.2, 12)])
+    line(d, [(16.8, 10), (16.8, 12)])
+    d.ellipse([10.5 * K, 14.5 * K, 13.5 * K, 17.5 * K], fill=0)
+
+
+def icon_hotspot(d):
+    circle(d, 12, 12, 2.6, fill=True)
+    for r in (6.5, 10.5):
+        d.arc([(12 - r) * K, (12 - r) * K, (12 + r) * K, (12 + r) * K], 140, 220, fill=255, width=int(W))
+        d.arc([(12 - r) * K, (12 - r) * K, (12 + r) * K, (12 + r) * K], 320, 40, fill=255, width=int(W))
+
+
 def icon_play(d):
     poly(d, [(6, 3), (20, 12), (6, 21)])
 
@@ -183,6 +198,7 @@ ICONS = [
     ("COOLANT", icon_coolant), ("BACK", icon_back), ("POWER", icon_power), ("TRASH", icon_trash),
     ("UP", lambda d: arrow(d, -math.pi / 2)), ("DOWN", lambda d: arrow(d, math.pi / 2)),
     ("LEFT", lambda d: arrow(d, math.pi)), ("RIGHT", lambda d: arrow(d, 0)),
+    ("LOCK", icon_lock), ("HOTSPOT", icon_hotspot),
 ]
 
 

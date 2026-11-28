@@ -13,7 +13,14 @@ Screens (tabs along the bottom edge; the stock MKS TS24/TS35 menus plus two new 
 | Files | list the DLC32's SD card (`$SD/List`), run a file (asks first) | Carve / file |
 | Tool | spindle off / 25 / 50 / 75 / 100 % of `$30`, flood coolant on / off, spindle override | Power / Tool |
 | Code | G-code console: what was sent and received, the job's current line (needs the `mks_dlc32_v2_1_tft43` DLC32 build), on-screen keyboard to send any command | new |
-| Setup | touch calibration, key sound, reset controller, WiFi (show IP, join a network), about | Settings / WiFi |
+| Setup | touch calibration, key sound, reset controller, about | Settings |
+| Network | controller WiFi status (network, IP, signal), scan for networks, join one (password on the on-screen keyboard, or type a hidden network's name), start the controller's hotspot, turn WiFi off; joins without restarting the controller (needs the `mks_dlc32_v2_1_tft43` DLC32 build, older firmware falls back to save-and-restart) | WiFi |
+
+The DLC32 build adds these commands for the Network tab (also usable from any terminal):
+`$Net/Status` → `[NET:<STA|AP|OFF>|<state>|<signal%>|<ip>|<ssid>]`, `$Net/Scan` →
+`[NETAP:<signal%>|<locked 0/1>|<ssid>]` lines then `[NETSCAN:<n>]` (or `[NETSCAN:busy]`),
+`$Net/SSID=…`, `$Net/Pass=…` (empty for an open network) and `$Net/Reconnect[=STA|AP|OFF]`,
+which applies the WiFi settings in the background without a controller restart.
 
 Not carried over from the stock UI: the "frame" (trace the job outline) and language selection.
 The look is shaded rather than flat: gradient buttons with a highlight rim and drop

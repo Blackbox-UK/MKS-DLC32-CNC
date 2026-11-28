@@ -16,7 +16,15 @@ static void log_add(uint8_t kind, const char * text)
 {
   log_line_t * l = &grbl_log[grbl_log_head];
   l->kind = kind;
-  strncpy(l->text, text, LOG_LEN - 1);
+  // never show a WiFi password in the console
+  static const char * const secret[] = {"$Net/Pass=", "[ESP101]"};
+  bool masked = false;
+  for (unsigned i = 0; i < 2 && !masked; i++)
+    if (!strncmp(text, secret[i], strlen(secret[i]))) {
+      snprintf(l->text, LOG_LEN, "%s%s", secret[i], text[strlen(secret[i])] ? "********" : "");
+      masked = true;
+    }
+  if (!masked) strncpy(l->text, text, LOG_LEN - 1);
   l->text[LOG_LEN - 1] = 0;
   grbl_log_head = (grbl_log_head + 1) % LOG_LINES;
   grbl_log_seq++;
@@ -37,12 +45,15 @@ void grbl_log_clear(void)
 #define QLINE 96
 
 static void log_add(uint8_t kind, const char * text);
+static void set_msg(const char * s, bool err);
 static char queue[QLEN][QLINE];
 static int qh, qt;
 static bool waiting_ok;
 static uint32_t sent_at, last_poll, last_rx;
 static char rxline[256];
 static int rxlen;
+static char inflight[QLINE];  // line waiting for "ok"
+static int scan_n;            // networks collected for the $Net/Scan in flight
 
 void grbl_init(void)
 {
@@ -70,6 +81,8 @@ void grbl_realtime(uint8_t c)
                     : c == RT_JOG_CANCEL ? "[jog cancel]" : NULL;
   if (name) log_add(LOG_TX, name);
 }
+
+void grbl_set_msg(const char * s, bool err) { set_msg(s, err); }
 
 static void set_msg(const char * s, bool err)
 {
@@ -206,6 +219,43 @@ static void parse_file(char * s)  // [FILE:/name.nc|SIZE:1234]
   grbl.file_size[i] = size;
 }
 
+// [NET:STA|connected|72|192.168.1.57|HomeNet]  (SSID last: it may contain '|')
+static void parse_net(char * s)
+{
+  char * f[5] = {s, 0, 0, 0, 0};
+  for (int i = 1; i < 5; i++) {
+    f[i] = f[i - 1] ? strchr(f[i - 1], '|') : NULL;
+    if (f[i]) *f[i]++ = 0;
+  }
+  if (!f[4]) return;
+  char * e = strrchr(f[4], ']');
+  if (e) *e = 0;
+  snprintf(grbl.net_mode, sizeof(grbl.net_mode), "%s", f[0]);
+  snprintf(grbl.net_state, sizeof(grbl.net_state), "%s", f[1]);
+  grbl.net_signal = atoi(f[2]);
+  snprintf(grbl.ip, sizeof(grbl.ip), "%s", f[3]);
+  snprintf(grbl.net_ssid, sizeof(grbl.net_ssid), "%s", f[4]);
+  grbl.net_have = true;
+  grbl.net_unsupported = false;
+  grbl.net_seq++;
+}
+
+// [NETAP:72|1|HomeNet]
+static void parse_ap(char * s)
+{
+  if (scan_n >= MAX_APS) return;
+  char * a = strchr(s, '|');
+  if (!a) return;
+  char * b = strchr(a + 1, '|');
+  if (!b) return;
+  char * e = strrchr(b + 1, ']');
+  if (e) *e = 0;
+  grbl.aps[scan_n].signal = (uint8_t)atoi(s);
+  grbl.aps[scan_n].locked = a[1] == '1';
+  snprintf(grbl.aps[scan_n].ssid, sizeof(grbl.aps[0].ssid), "%s", b + 1);
+  scan_n++;
+}
+
 static void reply_done(void)
 {
   waiting_ok = false;
@@ -233,9 +283,17 @@ void grbl_handle_line(char * s)
   } else if (isdigit((unsigned char)s[0]) && strchr(s, '.') && strlen(s) < sizeof(grbl.ip) &&
              strspn(s, "0123456789.") == strlen(s)) {
     strcpy(grbl.ip, s);  // reply to [ESP111]
+  } else if (!strncmp(s, "[NET:", 5)) {
+    parse_net(s + 5);
+  } else if (!strncmp(s, "[NETAP:", 7)) {
+    parse_ap(s + 7);
+  } else if (!strncmp(s, "[NETSCAN:", 9)) {
+    if (!strncmp(s + 9, "busy", 4)) grbl.scan_busy = true;
+    else { grbl.scan_busy = false; grbl.ap_count = scan_n; grbl.aps_seq++; }
   } else if (!strncmp(s, "error", 5)) {
     // "error:N" (Grbl) or "error N" (Grbl_Esp32 busy reply)
     int code = atoi(s + 6);
+    if (!strncmp(inflight, "$Net/", 5) && code == 3) grbl.net_unsupported = true;  // unknown $ command
     char m[64];
     snprintf(m, sizeof(m), "Error %d: %s", code, grbl_error_text(code));
     set_msg(m, true);
@@ -295,6 +353,8 @@ void grbl_poll(void)
 
   if (!waiting_ok && qt != qh && grbl.connected) {
     if (!strncmp(queue[qt], "$SD/List", 8)) { grbl.file_count = 0; grbl.files_loading = true; }
+    if (!strncmp(queue[qt], "$Net/Scan", 9)) scan_n = 0;
+    strcpy(inflight, queue[qt]);
     uart_puts(queue[qt]);
     uart_puts("\n");
     log_add(LOG_TX, queue[qt]);
