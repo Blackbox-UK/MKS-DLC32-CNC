@@ -40,7 +40,9 @@ can be undone (see [Rolling back](#10-rolling-back)).
 
 Turn the TFT43 over and read the large square chip.
 
-- **STM32F207VCT6** (or similar "STM32F207"): carry on. (Paul's TFT43 is confirmed STM32F207VCT6, from photos 2026-11-28.) This is what the firmware is built for.
+- **STM32F207VCT6** (or similar "STM32F207"): carry on. (Paul's TFT43 is confirmed STM32F207VCT6, from photos 2026-11-28.) This is what the firmware is built for. BTT's manual also lists an
+  STM32F205VCT6 variant; it is the same chip minus Ethernet/camera, which this firmware doesn't
+  use, so it should run too, but it has not been tried.
 - **GD32F205VCT6**: **stop here.** The GD version uses a different bootloader layout and
   needs its own build. Our file would not start on it (it would sit on a blank or white
   screen; putting the stock BTT GD firmware back on the card recovers it). Ask for a GD build.
@@ -113,8 +115,9 @@ if it fails).
    `config.ini` on the card; this firmware does not use them.
 3. With the TFT43 unpowered, insert the card into the TFT43's microSD slot.
 4. Power the TFT43 (any 5 V source works for this step, including the DLC32 once wired, see
-   step 7). The bootloader shows a progress bar for a few seconds, then starts the new
-   firmware.
+   step 7). The bootloader shows a progress bar and copies the file in about 10 seconds
+   (BTT's manual), then starts the new firmware. The red D6 LED shows power and the red D4
+   LED shows a card is detected. If nothing happens, power-cycle the TFT43 with the card in.
 5. On the PC, check the card: the file is now called `...bin.CUR`. That means it was
    flashed. If it still ends in `.bin`, it was not taken (see Troubleshooting).
 6. Remove the card (it is not needed for running).
@@ -185,6 +188,12 @@ or TX4/RX4 connectors on the right-hand edge.
 The RS232 header is a 2.5 mm JST-XH socket. The 5-pin XH lead that came with the TFT43 fits
 it; cut or re-pin the other end with female Dupont crimps for the DLC32's EXP1 pins. Single
 Dupont jumpers also push onto the XH pins if you have no lead.
+
+**TX2/RX2 order:** the board's silkscreen reads RST, TX2, RX2, −, +. BTT's TFT43 V3.0 user
+guide pin table for the same header lists RST, PA3 (RX2), PA2 (TX2), GND, +5V, i.e. the
+two data pins the other way round. The GND and +5V positions agree in both, so power wiring
+is safe either way. Wire as above by the silkscreen first; if the screen shows "No link",
+swap the two data wires at the JST. A TX/RX swap cannot damage anything.
 
 Leave the TFT43's RST pin unconnected. Both sides use 3.3 V logic, so no level shifter is
 needed.
