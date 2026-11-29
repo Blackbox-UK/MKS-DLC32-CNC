@@ -17,7 +17,9 @@ confirmed). Time: about 5 minutes. You need a microSD card (32 GB or smaller).
 2. Power the TFT43 (from the DLC32 once wired, or any 5 V supply). The red D6 LED is power,
    the red D4 LED means it sees the card.
 3. A progress bar shows for about 10 seconds, then the new firmware starts with a
-   "TFT43 Grbl" splash. If nothing happens, power it off and on again with the card in.
+   "TFT43 Grbl" splash. If nothing happens (no progress bar, the old BTT screen starts), power off, push the
+   card out and back in firmly, and power on again. On Paul's TFT43 the first try was missed
+   and a re-seat fixed it.
 4. Optional check: put the card in the PC. The file is now `...bin.CUR`, which means it was
    flashed. If it still ends in `.bin`, it wasn't (re-check FAT32, root folder, name).
 5. Take the card out; it isn't needed to run.
