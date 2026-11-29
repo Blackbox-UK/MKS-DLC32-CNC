@@ -63,6 +63,8 @@ ESP32; EXP2 is by the RESET button). Per MKS's V2.1_003 pin drawing, GND and 5V 
 at the end towards the board centre, then IO25, then IO26; BEEPER is at the board-edge end.
 Find 5V and GND with a multimeter before connecting the screen.
 
+**Quick flashing guides:** [flashing/FLASH_DLC32.md](flashing/FLASH_DLC32.md) and [flashing/FLASH_TFT43.md](flashing/FLASH_TFT43.md).
+
 **Full step-by-step deploy guide (both firmwares, wiring, backup, rollback): [DEPLOY.md](DEPLOY.md).**
 
 ## Flashing
