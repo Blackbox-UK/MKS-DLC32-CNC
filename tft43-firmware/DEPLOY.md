@@ -152,25 +152,32 @@ this, viewed from above with the board's edge on the right and EXP2 below:
 ```
 
 So **GND and 5V are the pair at the end towards the board centre**, IO25 sits next to GND,
-and IO26 next to IO25. (In standard EXP1 numbering those are pins 9, 10, 7 and 5; MKS doesn't
+and IO33 next to 5V. (In standard EXP1 numbering those are pins 9, 10, 7 and 8; MKS doesn't
 print numbers on the board, so go by position and the meter, not the numbers.)
+
+**Do not use IO26** (next to IO25). On the DLC32 it is driven by a one-way buffer chip
+(74HC125, U7) that was meant for the TS24's touch chip-select, so the ESP32 can never receive
+on it, and the screen's TX would fight the buffer's output. IO25 goes through the same buffer,
+which is fine because it only sends. IO33 is wired straight to the ESP32, so it receives.
 
 | DLC32 EXP1 | Signal | → | TFT43 "RS232" header |
 |---|---|---|---|
 | 5V (centre end, EXP2-side row) | 5V | → | + |
 | GND (centre end, ESP32-side row) | GND | → | − |
 | IO25 (next to GND) | DLC32 TX | → | **RX2** |
-| IO26 (next to IO25) | DLC32 RX | → | **TX2** |
+| IO33 (next to 5V) | DLC32 RX | → | **TX2** |
 
 **Using a 10-wire IDC ribbon on the EXP1 end:** the colours only tell you the wire order,
 not which pin each wire lands on. That depends on which way round the plug sits. Pick the
 two wires at the board-centre end of the plug (in a rainbow ribbon plugged with brown at that
 end, brown and red). One is GND, the other 5V: measure to find which. Then:
 
-| Wire on GND is... | IO25 (DLC32 TX) is | IO26 (DLC32 RX) is |
+| Wire on GND is... | IO25 (DLC32 TX) is | IO33 (DLC32 RX) is |
 |---|---|---|
-| the outermost wire (e.g. brown) | the 3rd wire (orange) | the 5th wire (green) |
-| the 2nd wire (e.g. red) | the 4th wire (yellow) | the 6th wire (blue) |
+| the outermost wire (e.g. brown) | the 3rd wire (orange) | the 4th wire (yellow) |
+| the 2nd wire (e.g. red) | the 4th wire (yellow) | the 3rd wire (orange) |
+
+On Paul's cable red is GND, so: red → −, brown → +, yellow → RX2, orange → TX2.
 
 The other six wires stay unconnected and should be insulated.
 
@@ -182,7 +189,7 @@ or TX4/RX4 connectors on the right-hand edge.
 | TFT43 RS232 pin (left to right) | Connect to |
 |---|---|
 | RST | nothing |
-| TX2 | DLC32 EXP1 IO26 (DLC32 RX) |
+| TX2 | DLC32 EXP1 IO33 (DLC32 RX) |
 | RX2 | DLC32 EXP1 IO25 (DLC32 TX) |
 | − (GND) | DLC32 EXP1 GND |
 | + (5V) | DLC32 EXP1 5V |
@@ -242,7 +249,7 @@ LaserGRBL / UGS over USB keep working at the same time, and so does the DLC32 we
 |---|---|
 | No progress bar, old firmware starts, file still ends in `.bin` | Card not seen at power-on: power off, re-seat the card firmly, power on again (this fixed it on Paul's TFT43). Otherwise: card not FAT32, file not in the root, or name changed. Reformat, copy again, keep the exact name. |
 | White or blank TFT43 after flashing | GD32 chip, or a damaged file. Put the stock BTT firmware on the card and power on (section 10). |
-| "No link" on the TFT43 | TX/RX swapped (swap the IO25 and IO26 wires), the DLC32 is still on the stock or `ts24` firmware, or GND not connected. On USB, `?` must answer for the screen to work too. |
+| "No link" on the TFT43 | The DLC32 is still on the stock or `ts24` firmware, or on a `tft43` build from before 29 Nov 2026 (which listened on IO26 and can't work), the TX2 wire is on IO26 instead of IO33, TX/RX swapped (swap the IO25 and IO33 wires at the JST), or GND not connected. On USB, `?` must answer for the screen to work too. |
 | Touch is offset | Hold the screen during the splash and recalibrate. |
 | Files list empty | No SD card in the DLC32, or it has no files in the root; tap Refresh. |
 | Code tab never shows "Ln ..." during a job | The DLC32 is not running the `mks_dlc32_v2_1_tft43` build. |

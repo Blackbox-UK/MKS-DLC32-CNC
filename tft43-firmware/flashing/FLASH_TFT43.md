@@ -31,7 +31,7 @@ confirmed). Time: about 5 minutes. You need a microSD card (32 GB or smaller).
   during the splash, or use **Setup → Calibrate touch**.
 - **Link:** with the DLC32 flashed (see FLASH_DLC32.md) and wired, the dot at the top right
   turns green and the state shows `Idle` or `Alarm` within about 2 seconds. "No link" means
-  check the wiring: swap the two data wires (TX2/RX2) if needed.
+  check the wiring: DLC32 IO25 to RX2, DLC32 IO33 to TX2 (never IO26), then try swapping the two data wires.
 - **Version:** Setup → About shows "TFT43 Grbl v0.3.0".
 
 ## Going back to stock

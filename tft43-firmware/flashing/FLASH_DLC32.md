@@ -45,6 +45,18 @@ retry with `--baud 115200`.
    and compare.
 5. Put back a saved work offset if you had one: `G10 L2 P1 X.. Y.. Z..`.
 
+## 4. Wire the screen (power off)
+
+| DLC32 EXP1 | TFT43 RS232 header | Paul's ribbon |
+|---|---|---|
+| GND (board-centre end, ESP32-side row) | − | red |
+| 5V (board-centre end, other row) | + | brown |
+| IO25, next to GND (DLC32 TX) | RX2 | yellow |
+| IO33, next to 5V (DLC32 RX) | TX2 | orange |
+
+Leave every other EXP1 pin unconnected, **especially IO26** (blue): it is a buffered output
+and cannot receive. Full details in DEPLOY.md section 7.
+
 ## Going back to stock
 
 Flash `MKS-DLC32-main/firmware/TS24/CNC/Normal/Board_V2.0/V2.1.0_H24_20220511_01_N_CNC.bin`

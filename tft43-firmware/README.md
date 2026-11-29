@@ -56,11 +56,12 @@ port and switches the TS24 screen code off.
 | 5V | 5V | + |
 | GND | GND | − |
 | IO25 | DLC32 TX | RX2 |
-| IO26 | DLC32 RX | TX2 |
+| IO33 | DLC32 RX | TX2 |
 
 Both sides are 3.3 V logic, so no level shifter. EXP1 is the upper 2×5 header (nearer the
 ESP32; EXP2 is by the RESET button). Per MKS's V2.1_003 pin drawing, GND and 5V are the pair
-at the end towards the board centre, then IO25, then IO26; BEEPER is at the board-edge end.
+at the end towards the board centre, IO25 next to GND and IO33 next to 5V; BEEPER is at the
+board-edge end. Leave IO26 unconnected: it sits behind a one-way buffer and cannot receive.
 Find 5V and GND with a multimeter before connecting the screen.
 
 **Quick flashing guides:** [flashing/FLASH_DLC32.md](flashing/FLASH_DLC32.md) and [flashing/FLASH_TFT43.md](flashing/FLASH_TFT43.md).
