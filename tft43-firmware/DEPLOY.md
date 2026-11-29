@@ -240,7 +240,7 @@ LaserGRBL / UGS over USB keep working at the same time, and so does the DLC32 we
 
 | Symptom | Likely cause and fix |
 |---|---|
-| No progress bar, old firmware starts, file still ends in `.bin` | Card not seen at power-on: power off, re-seat the card firmly, power on again (this fixed it on Paul's TFT43). Otherwise: | Card not FAT32, file not in the root, or name changed. Reformat, copy again, keep the exact name. |
+| No progress bar, old firmware starts, file still ends in `.bin` | Card not seen at power-on: power off, re-seat the card firmly, power on again (this fixed it on Paul's TFT43). Otherwise: card not FAT32, file not in the root, or name changed. Reformat, copy again, keep the exact name. |
 | White or blank TFT43 after flashing | GD32 chip, or a damaged file. Put the stock BTT firmware on the card and power on (section 10). |
 | "No link" on the TFT43 | TX/RX swapped (swap the IO25 and IO26 wires), the DLC32 is still on the stock or `ts24` firmware, or GND not connected. On USB, `?` must answer for the screen to work too. |
 | Touch is offset | Hold the screen during the splash and recalibrate. |
