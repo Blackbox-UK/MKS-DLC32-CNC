@@ -59,7 +59,9 @@ the latest commit on the PR.
    files folder `tft43-firmware/`.
 2. **Controller:** workflow **"Firmware build"** → **Artifacts** →
    `firmware-mks_dlc32_v2_1_tft43-<commit>`. Unzip it; the file to flash is
-   `full_flash_0x0.bin` (exactly 4 MB). Do not use the `mks_dlc32_v2_1_ts24` or
+   `full_flash_0x0.bin` (exactly 4 MB). The same image is also attached as `dlc32_tft43_full_flash_0x0.bin` to the
+   private draft release **"DLC32 TFT43 build (latest)"** (repo → Releases), which every push
+   updates, and is in the project files folder `tft43-firmware/`. Do not use the `mks_dlc32_v2_1_ts24` or
    `mks_dlc32_v2_1` artifacts: those keep the TS24/TS35 code and have no screen port.
 
 ## 4. Back up the DLC32 settings
