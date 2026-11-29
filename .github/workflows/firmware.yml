@@ -17,6 +17,9 @@ env:
   # Firmware currently on the 3018's DLC32 V2.2 board (TS24 screen, CNC mode).
   STOCK_BIN: MKS-DLC32-main/firmware/TS24/CNC/Normal/Board_V2.0/V2.1.0_H24_20220511_01_N_CNC.bin
 
+permissions:
+  contents: write  # the tft43 build is also attached to a draft release (see the last step)
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -73,3 +76,31 @@ jobs:
         with:
           name: firmware-${{ env.PIO_ENV }}-${{ github.sha }}
           path: out/
+
+      # Draft release "DLC32 TFT43 build (latest)": a stable place to download the DLC32 image
+      # for the TFT43 screen from (drafts are only visible to people with write access).
+      - name: Attach to draft release
+        if: github.event_name != 'pull_request' && matrix.env == 'mks_dlc32_v2_1_tft43'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+        run: |
+          NAME="DLC32 TFT43 build (latest)"
+          ID=$(gh api "repos/$R/releases?per_page=100" --jq ".[] | select(.name==\"$NAME\") | .id" | head -1)
+          BODY="DLC32 firmware for the BTT TFT43 serial screen (mks_dlc32_v2_1_tft43), built from ${GITHUB_REF_NAME} at ${GITHUB_SHA}. Flash dlc32_tft43_full_flash_0x0.bin at 0x0 (see tft43-firmware/DEPLOY.md)."
+          if [ -z "$ID" ]; then
+            ID=$(gh api "repos/$R/releases" -f tag_name=dlc32-tft43-build -f name="$NAME" -F draft=true \
+                 -f target_commitish="$GITHUB_SHA" -f body="$BODY" --jq .id)
+          else
+            gh api -X PATCH "repos/$R/releases/$ID" -f body="$BODY" -f target_commitish="$GITHUB_SHA" > /dev/null
+          fi
+          cp out/full_flash_0x0.bin dlc32_tft43_full_flash_0x0.bin
+          cp out/app.bin dlc32_tft43_app_0x10000.bin
+          for f in dlc32_tft43_full_flash_0x0.bin dlc32_tft43_app_0x10000.bin; do
+            for old in $(gh api "repos/$R/releases/$ID/assets" --jq ".[] | select(.name==\"$f\") | .id"); do
+              gh api -X DELETE "repos/$R/releases/assets/$old"
+            done
+            curl -sSf -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" \
+              --data-binary @"$f" "https://uploads.github.com/repos/$R/releases/$ID/assets?name=$f" > /dev/null
+          done
+          echo "Attached to draft release $ID" >> "$GITHUB_STEP_SUMMARY"
