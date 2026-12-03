@@ -1,0 +1,16 @@
+[Unit]
+Description=CNC controller touchscreen (Grbl / MKS DLC32)
+After=systemd-udev-settle.service local-fs.target
+Wants=systemd-udev-settle.service
+
+[Service]
+User=@USER@
+WorkingDirectory=/opt/cncui
+Environment=SDL_VIDEODRIVER=kmsdrm
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -m cncui --config @HOME@/.config/cncui/cncui.ini
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
