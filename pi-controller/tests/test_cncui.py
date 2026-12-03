@@ -1,0 +1,332 @@
+"""Protocol, streaming and UI tests against the simulated controller.
+
+Run:  python3 -m unittest discover -s tests   (from the pi-controller folder)
+"""
+import os
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+os.environ["SDL_VIDEODRIVER"] = "dummy"
+
+from cncui import gcode  # noqa: E402
+from cncui import grbl as G  # noqa: E402
+from cncui.link import SimLink, _LineBuffer  # noqa: E402
+from cncui.sim import SimGrbl, demo_program  # noqa: E402
+
+
+def wait(cond, timeout=10.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+class GrblTest(unittest.TestCase):
+    def setUp(self):
+        self.sim = SimGrbl(speed=20.0)
+        self.g = G.Grbl(SimLink(self.sim))
+        self.g.start()
+        self.assertTrue(wait(lambda: self.g.connected and self.g.settings))
+
+    def tearDown(self):
+        self.g.shutdown()
+
+    def unlock(self):
+        self.g.send("$X")
+        self.assertTrue(wait(lambda: self.g.state == G.ST_IDLE))
+
+    def test_startup_reads_version_settings_modal(self):
+        g = self.g
+        self.assertEqual(g.state, G.ST_ALARM)
+        self.assertTrue(g.version.startswith("Grbl 1.3a"))
+        self.assertEqual(g.spindle_max, 12000.0)
+        self.assertTrue(wait(lambda: g.modal.startswith("G0 G54")))
+
+    def test_status_parsing_wco(self):
+        g = self.g
+        g.handle_line("<Idle|MPos:-10.000,-20.000,-3.000|FS:0,0|WCO:-11.000,-22.000,-4.000|Ov:110,100,90|A:SF>")
+        self.assertEqual(g.wpos, (1.0, 2.0, 1.0))
+        self.assertEqual(g.ov, (110, 100, 90))
+        self.assertTrue(g.spindle_on and g.flood and not g.mist)
+        g.handle_line("<Run|WPos:5.000,6.000,7.000|FS:500,8000|SD:12.50,/a.nc|SDLn:42:G1 X1>")
+        self.assertEqual(g.mpos, (-6.0, -16.0, 3.0))
+        self.assertTrue(g.sd_running)
+        self.assertEqual(g.sd_line, 42)
+        self.assertEqual(g.sd_line_text, "G1 X1")
+        self.assertFalse(g.spindle_on)
+
+    def test_stream_job_completes_without_overflow(self):
+        self.unlock()
+        g = self.g
+        with tempfile.NamedTemporaryFile("w", suffix=".nc", delete=False) as f:
+            f.write("\n".join(demo_program() * 3))
+        job = gcode.load(f.name)
+        os.unlink(f.name)
+        self.assertTrue(g.start_job(job))
+        self.assertTrue(wait(lambda: g.job.state == G.PiJob.DONE, 60))
+        self.assertEqual(g.job.acked, job.total)
+        self.assertFalse(self.sim.overflow)
+        self.assertLessEqual(self.sim.rx_peak, 127)
+        # every line arrived, in order
+        self.assertEqual([x for x in self.sim.received if x in job.lines][-job.total:], job.lines)
+        # UI commands are refused while streaming
+        g.job.state = G.PiJob.RUNNING
+        self.assertFalse(g.send("G0 X0", quiet=True))
+
+    def test_stop_job_holds_then_resets(self):
+        self.unlock()
+        g = self.g
+        self.sim.speed = 1.0
+        job = gcode.Job("x")
+        job.lines = ["G1 X50 F300"] * 3
+        job.src_line = [1, 2, 3]
+        job.seg_end = [1, 2, 3]
+        job.t_end = [10, 20, 30]
+        job.segs = [(0, 0, 0, 50, 0, 0, 1)] * 3
+        job.est_seconds = 30
+        g.start_job(job)
+        self.assertTrue(wait(lambda: g.state == G.ST_RUN))
+        g.stop_job()
+        self.assertTrue(wait(lambda: g.job.state == G.PiJob.ABORTED, 8))
+        self.assertTrue(wait(lambda: g.state == G.ST_IDLE, 5), g.state_text)  # no alarm: reset at rest
+
+    def test_error_pauses_job(self):
+        self.unlock()
+        g = self.g
+        job = gcode.Job("x")
+        job.lines = ["G0 X1", "G1 X2", "G1 X3 F100"]
+        job.src_line = [1, 2, 3]
+        job.seg_end = [1, 2, 3]
+        job.t_end = [1, 2, 3]
+        job.segs = [(0, 0, 0, 1, 0, 0, 0)] * 3
+        job.est_seconds = 3
+        g.start_job(job)
+        # "G1 X2" without any feed rate set: Grbl error 22 (the sim is lenient, so inject it)
+        self.assertTrue(wait(lambda: g.job.acked >= 1))
+        g._inflight.appendleft((6, "job", 1))
+        g.handle_line("error:22")
+        self.assertEqual(g.job.state, G.PiJob.PAUSED)
+        self.assertIn("error 22", g.job.error_msg)
+
+    def test_alarm_clears_queue(self):
+        g = self.g
+        self.unlock()
+        g.send("G38.2 G91 Z-1 F2000")  # fails: no contact within 1 mm -> ALARM:5
+        g.send("G10 L20 P0 Z0")
+        g.send("G91 G0 Z5")
+        self.assertTrue(wait(lambda: g.state == G.ST_ALARM))
+        time.sleep(0.3)
+        self.assertNotIn("G10 L20 P0 Z0", self.sim.received)
+
+    def test_probe_sequence_sets_z(self):
+        g = self.g
+        self.unlock()
+        for c in ("G38.2 G91 Z-50 F600", "G10 L20 P0 Z1.5", "G91 G0 Z5", "G90"):
+            g.send(c)
+        self.assertTrue(wait(lambda: g.probe is not None and g.queue_idle() and g.state == G.ST_IDLE, 15))
+        self.assertTrue(wait(lambda: abs(g.wpos[2] - 6.5) < 0.01, 5), g.wpos)
+
+    def test_jog_cancel_before_sent(self):
+        g = self.g
+        self.unlock()
+        g._lock.acquire()
+        g._cmdq.append("$J=G91 G21 X100 F1000")
+        g._lock.release()
+        g.jog_cancel()
+        time.sleep(0.2)
+        self.assertNotIn("$J=G91 G21 X100 F1000", self.sim.received)
+
+    def test_net_and_sd(self):
+        g = self.g
+        g.send("$SD/List")
+        g.send("$Net/Status")
+        g.send("$Net/Scan")
+        self.assertTrue(wait(lambda: g.aps and g.net and g.sd_files))
+        self.assertEqual(g.net["ssid"], "HomeNet")
+        self.assertEqual(len(g.aps), 4)
+        self.assertIn("/test-square.nc", [n for n, _ in g.sd_files])
+
+    def test_password_not_logged(self):
+        g = self.g
+        g.send("$Net/Pass=hunter2")
+        self.assertTrue(wait(lambda: g.queue_idle()))
+        self.assertFalse(any("hunter2" in t for _, t in g.log))
+
+
+class GcodeTest(unittest.TestCase):
+    def test_clean(self):
+        self.assertEqual(gcode.clean_line("G1 X1 (move) ; comment"), "G1 X1")
+        self.assertEqual(gcode.clean_line("%"), "")
+
+    def test_arc_and_bounds(self):
+        segs = []
+        it = gcode.Interpreter()
+        it.execute("G0 X10 Y0", segs)
+        it.execute("G2 X-10 Y0 I-10 J0 F600", segs)
+        ys = [s[4] for s in segs[1:]]
+        self.assertLess(min(ys), -9.9)  # clockwise from (10,0) goes below the X axis
+        it.execute("G20", segs)
+        it.execute("G91 G1 X1", segs)
+        self.assertAlmostEqual(it.pos[0], -10 + 25.4)
+
+    def test_r_arc(self):
+        segs = []
+        it = gcode.Interpreter()
+        it.execute("G0 X0 Y0", segs)
+        it.execute("G3 X10 Y0 R5 F100", segs)
+        self.assertLess(min(s[4] for s in segs), -4.9)  # CCW half circle from (0,0) to (10,0) dips below
+
+    def test_line_buffer(self):
+        b = _LineBuffer()
+        b.feed(b"ok\r\n<Idle|MPos")
+        self.assertEqual(b.pop(), "ok")
+        self.assertEqual(b.pop(), "")
+        self.assertIsNone(b.pop())
+        b.feed(b":0,0,0>\n")
+        self.assertEqual(b.pop(), "<Idle|MPos:0,0,0>")
+
+
+class UITest(unittest.TestCase):
+    """Draw every screen and press every enabled button: nothing may crash."""
+
+    def test_press_everything(self):
+        from cncui.app import App, load_config
+
+        cfg = load_config(None)
+        cfg.set("files", "dir", os.path.join(HERE, "..", "samples"))
+        sim = SimGrbl(speed=20.0, start_in_alarm=False)
+        app = App(cfg, link=SimLink(sim), headless=True)
+        app.grbl.start()
+        try:
+            self.assertTrue(wait(lambda: app.grbl.connected))
+            for scr in app.screens:
+                app.show(scr)
+                app.draw()
+                keys = [b.key for b in app.ui.buttons if b.enabled and not b.key.startswith("nav_")]
+                for key in keys:
+                    if key in ("restart", "shutdown") or key.startswith("link_"):
+                        continue
+                    app.show(scr)
+                    app.draw()
+                    b = next((b for b in app.ui.buttons if b.key == key), None)
+                    if b is None or not b.enabled:
+                        continue
+                    app.ui.touch_down(*b.rect.center)
+                    app.ui.touch_up(*b.rect.center)
+                    app.draw()
+                    if app.overlay is not None:
+                        app.close_overlay()
+                    app.screen.update()
+            self.assertTrue(app.running)
+        finally:
+            app.grbl.shutdown()
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class BridgeTest(unittest.TestCase):
+    """A PC sender connected over TCP streams a file through the Pi."""
+
+    def setUp(self):
+        import socket
+
+        from cncui.bridge import Bridge
+
+        self.sim = SimGrbl(speed=30.0, start_in_alarm=False)
+        self.g = G.Grbl(SimLink(self.sim))
+        self.g.start()
+        self.assertTrue(wait(lambda: self.g.connected and self.g.settings))
+        self.bridge = Bridge(self.g, port=0, host="127.0.0.1")
+        self.assertTrue(self.bridge.start())
+        port = self.bridge.sock.getsockname()[1]
+        self.c = socket.create_connection(("127.0.0.1", port), timeout=5)
+        self.buf = b""
+
+    def tearDown(self):
+        self.c.close()
+        self.bridge.close()
+        self.g.shutdown()
+
+    def readline(self, timeout=5.0):
+        import socket
+
+        end = time.time() + timeout
+        while b"\n" not in self.buf:
+            self.c.settimeout(max(0.01, end - time.time()))
+            try:
+                d = self.c.recv(4096)
+            except socket.timeout:
+                return None
+            if not d:
+                return None
+            self.buf += d
+        line, _, self.buf = self.buf.partition(b"\n")
+        return line.decode().strip()
+
+    def test_banner_status_and_settings(self):
+        self.assertTrue(self.readline().startswith("Grbl 1.3a"))
+        self.assertTrue(wait(lambda: self.g.remote is not None))
+        self.c.sendall(b"?")
+        self.assertTrue(self.readline().startswith("<Idle|MPos:"))
+        self.c.sendall(b"$$\n")
+        lines = []
+        while True:
+            ln = self.readline()
+            lines.append(ln)
+            if ln == "ok" or ln is None:
+                break
+        self.assertIn("$30=12000", lines)
+        self.assertEqual(lines[-1], "ok")
+
+    def test_char_counting_stream(self):
+        self.readline()
+        prog = [gcode.clean_line(x) for x in demo_program() * 2]
+        prog = [x for x in prog if x]
+        inflight, i, oks = [], 0, 0
+        statuses = 0
+        while oks < len(prog):
+            while i < len(prog) and sum(inflight) + len(prog[i]) + 1 <= 127:
+                self.c.sendall((prog[i] + "\n").encode())
+                inflight.append(len(prog[i]) + 1)
+                i += 1
+            self.c.sendall(b"?")
+            ln = self.readline()
+            self.assertIsNotNone(ln)
+            if ln.startswith("<"):
+                statuses += 1
+                continue
+            self.assertEqual(ln, "ok")
+            inflight.pop(0)
+            oks += 1
+        self.assertGreater(statuses, 0)
+        self.assertTrue(wait(lambda: self.g.state == G.ST_IDLE, 20))
+        self.assertFalse(self.sim.overflow)
+        self.assertEqual([x for x in self.sim.received if x in prog][-len(prog):], prog)
+        self.assertEqual(self.g.remote.acked, len(prog))
+        # the Pi's own job is refused while the PC has lines waiting
+        self.g._remoteq.append("G0 X1")
+        job = gcode.Job("x")
+        job.lines = ["G0 X1"]
+        self.assertFalse(self.g.start_job(job))
+        self.g._remoteq.clear()
+
+    def test_pi_job_blocks_pc_lines(self):
+        self.readline()
+        self.g.job = G.PiJob(gcode.Job("x"))
+        self.c.sendall(b"G0 X5\n")
+        self.assertEqual(self.readline(), "error:8")
+        self.g.job = None
+
+    def test_disconnect(self):
+        self.readline()
+        self.assertTrue(wait(lambda: self.g.remote is not None))
+        self.c.close()
+        self.assertTrue(wait(lambda: self.g.remote is None))

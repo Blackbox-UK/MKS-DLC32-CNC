@@ -1,0 +1,55 @@
+# Settings for the CNC touchscreen. Setup on the screen changes some of these itself.
+# Copied to ~/.config/cncui/cncui.ini by install.sh.
+
+[link]
+# serial = the Pi's GPIO UART wired to the DLC32's EXP1 screen port (default),
+#          or a USB port; wifi = Grbl_Esp32 telnet; demo = built-in simulator
+type = serial
+port = /dev/serial0
+baud = 115200
+host =
+telnet_port = 23
+
+[display]
+# 0 = the panel's own portrait orientation, 180 = mounted upside down
+rotate = 0
+fullscreen = yes
+# dim the backlight after this many idle minutes (0 = never; never while a job runs)
+dim_minutes = 10
+dim_level = 15
+fps = 20
+
+[jog]
+steps = 0.1, 1, 10, 50
+feeds = 300, 1000, 2500
+z_feed_max = 600
+
+[probe]
+# plate thickness (Z is set to this at contact), feed, max distance, lift after
+thickness = 0.0
+feed = 80
+distance = 50
+retract = 5
+
+[files]
+dir = ~/gcode
+usb = /media
+
+[stream]
+# bytes the controller can buffer (character-counting streaming); 127 is safe for Grbl_Esp32
+rx_buffer = 127
+status_ms = 200
+
+[encoder]
+# optional rotary encoder (KY-040 style) on BCM GPIO numbers
+enabled = no
+pin_a = 17
+pin_b = 27
+pin_button = 22
+
+[bridge]
+# Network bridge: a G-code sender on a PC connects to the Pi (TCP, plain Grbl) and
+# drives the DLC32 through it while the screen shows the readout. Anyone on your
+# network can then control the machine: set enabled = no if that is not wanted.
+enabled = yes
+port = 23
