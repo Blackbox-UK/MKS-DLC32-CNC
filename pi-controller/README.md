@@ -91,8 +91,9 @@ address is in Setup → About.
 - **bCNC**: port `socket://<Pi IP>:23`.
 - **Universal Gcode Sender, LightBurn** and other senders with a TCP / network / Ethernet
   connection for Grbl: the Pi's IP, port 23.
-- Senders that only know serial ports (Candle, CNCjs…): map a virtual COM port to
-  `<Pi IP>:23` with a serial-to-TCP tool on the PC.
+- Senders that only know serial ports (**Candle**, CNCjs…): on the PC, make a virtual COM
+  port that forwards to `<Pi IP>:23` as raw TCP (e.g. HW Virtual Serial Port, or com0com +
+  hub4com), then pick that COM port in the sender at 115200.
 
 One PC at a time; a new connection replaces the old one. While the Pi runs a job itself,
 the PC's command lines are refused (`error:8`), and the Pi won't start a job while the PC

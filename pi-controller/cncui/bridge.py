@@ -94,6 +94,7 @@ class Bridge:
         if g.connected:
             self.send_line(f"{g.version or 'Grbl 1.1'} ['$' for help]")
         buf = bytearray()
+        iac = 0
         conn.settimeout(1.0)
         while not self._stop.is_set() and self.client is conn:
             try:
@@ -105,9 +106,15 @@ class Bridge:
             if not data:
                 break
             for b in data:
+                # telnet negotiation (IAC WILL/WONT/DO/DONT option, IAC cmd) from virtual COM
+                # port tools with telnet/NVT mode on: skip it
+                if iac:
+                    iac = 2 if (iac == 1 and 0xFB <= b <= 0xFE) else 0
+                    continue
+                if b == 0xFF:
+                    iac = 1
+                    continue
                 if b in REALTIME or b >= 0x80:
-                    if b >= 0xF0:
-                        continue  # telnet negotiation (IAC ...) from some clients
                     reply = g.remote_realtime(bytes([b]))
                     if reply:
                         self.send_line(reply)
