@@ -136,6 +136,8 @@ def start_bridge(app):
     cfg = app.cfg
     if not cfg.getboolean("bridge", "enabled", fallback=True):
         return None
+    if cfg.get("link", "type", fallback="serial") in ("wifi", "telnet", "tcp"):
+        return None  # this copy is itself a network client (e.g. the app on a PC talking to the Pi)
     b = Bridge(app.grbl, cfg.getint("bridge", "port", fallback=23))
     b.start()
     return b
