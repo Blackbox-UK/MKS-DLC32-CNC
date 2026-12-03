@@ -88,9 +88,11 @@ the DRO tab shows "PC sender" with the lines sent, the elapsed time and the last
 and Pause, Stop and the feed and spindle overrides still work on the screen. The Pi's IP
 address is in Setup → About.
 
+- **Universal Gcode Sender (UGS Platform)**, recommended: Tools → Options → UGS → Sender
+  Options → Connection driver **TCP**; then on the main screen Firmware **Grbl**, Host = the
+  Pi's IP, Port **23**.
 - **bCNC**: port `socket://<Pi IP>:23`.
-- **Universal Gcode Sender, LightBurn** and other senders with a TCP / network / Ethernet
-  connection for Grbl: the Pi's IP, port 23.
+- Other senders with a TCP / network connection for Grbl: the Pi's IP, port 23.
 - Senders that only know serial ports (**Candle**, CNCjs…): on the PC, make a virtual COM
   port that forwards to `<Pi IP>:23` as raw TCP (e.g. HW Virtual Serial Port, or com0com +
   hub4com), then pick that COM port in the sender at 115200.
