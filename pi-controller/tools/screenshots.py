@@ -121,6 +121,33 @@ def main():
     app.draw()
     files.sel = g.sd_files[0][0]
     shot("17-files-sd")
+    # a PC sender streaming through the network bridge
+    import socket
+
+    from cncui.bridge import Bridge
+    from cncui.sim import demo_program
+
+    br = Bridge(g, port=0, host="127.0.0.1")
+    br.start()
+    pc = socket.create_connection(("127.0.0.1", br.sock.getsockname()[1]))
+    pc.settimeout(0.05)
+    wait(app, lambda: g.remote is not None)
+    g.remote.peer = "192.168.1.20"
+    sim.speed = 3.0
+    for ln in demo_program():
+        ln = gcode.clean_line(ln)
+        if ln:
+            pc.sendall((ln + "\n").encode())
+            time.sleep(0.02)
+    wait(app, lambda: g.remote.stream_lines > 25, 20)
+    try:
+        pc.recv(65536)
+    except OSError:
+        pass
+    app.show_name("dro")
+    shot("18-dro-pc-job")
+    pc.close()
+    br.close()
     g.shutdown()
     print("\n".join(shots))
 

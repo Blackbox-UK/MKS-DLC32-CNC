@@ -19,6 +19,7 @@ def main(argv=None):
     if args.demo:
         cfg.set("link", "type", "demo")
         cfg.path = None  # demo settings are not saved
+        cfg.set("bridge", "port", "2323")  # port 23 needs privileges on a PC
     if args.window is None and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
         os.environ.setdefault("SDL_VIDEODRIVER", "kmsdrm")
     app = App(cfg, window_scale=args.window)

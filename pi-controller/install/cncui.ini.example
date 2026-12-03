@@ -46,3 +46,10 @@ enabled = no
 pin_a = 17
 pin_b = 27
 pin_button = 22
+
+[bridge]
+# Network bridge: a G-code sender on a PC connects to the Pi (TCP, plain Grbl) and
+# drives the DLC32 through it while the screen shows the readout. Anyone on your
+# network can then control the machine: set enabled = no if that is not wanted.
+enabled = yes
+port = 23

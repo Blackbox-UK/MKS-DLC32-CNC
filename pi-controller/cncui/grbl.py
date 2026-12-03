@@ -128,6 +128,25 @@ class PiJob:
         return self.state in (PiJob.RUNNING, PiJob.PAUSED, PiJob.STOPPING)
 
 
+class RemoteStats:
+    """A PC program (G-code sender) connected through the Pi's network bridge."""
+
+    def __init__(self, peer):
+        self.peer = peer
+        self.sent = 0
+        self.acked = 0
+        self.errors = 0
+        self.last_line = ""     # last line the controller accepted
+        self.last_at = 0.0
+        self.since = time.monotonic()
+        self.stream_start = None  # when the current burst of lines began
+        self.stream_lines = 0
+
+    @property
+    def streaming(self):
+        return time.monotonic() - self.last_at < 3.0
+
+
 class Grbl:
     POLL_S = 0.2           # status report period while connected
     POLL_SLOW_S = 1.0      # while not answering
@@ -161,6 +180,10 @@ class Grbl:
         self.msg_seq = 0
         self.msg_time = 0.0
         self.seq = 0             # bumps on any change, so the UI knows to redraw
+        self.bridge = None       # network bridge (bridge.py), set by the app
+        self._remoteq = collections.deque()
+        self.remote = None       # RemoteStats while a PC program is connected through the bridge
+        self.last_status = ""    # raw last status report, answered to the PC's "?"
         self.sent_count = 0      # for tests: everything written, in order
         self.sent_lines = collections.deque(maxlen=200)
 
@@ -286,6 +309,40 @@ class Grbl:
         with self._lock:
             self._rtq.append(byte)
 
+    # ---- network bridge (called from the bridge thread)
+    def remote_connected(self, peer):
+        self.remote = RemoteStats(peer)
+        self._log(LOG_INFO, f"PC connected: {peer}")
+        self.set_msg(f"PC connected: {peer}")
+
+    def remote_disconnected(self):
+        with self._lock:
+            self._remoteq.clear()
+        if self.remote is not None:
+            self._log(LOG_INFO, f"PC disconnected: {self.remote.peer}")
+            self.set_msg("PC disconnected")
+        self.remote = None
+
+    def remote_line(self, line):
+        """A command line from the PC. Answered through the bridge when the controller replies."""
+        if not self.connected:
+            return "error:9"
+        if self.job is not None and self.job.active:
+            return "error:8"  # the Pi is running a job itself
+        with self._lock:
+            self._remoteq.append(line)
+        return None
+
+    def remote_realtime(self, byte):
+        if byte == RT_STATUS:
+            return self.last_status or None  # answered from the Pi's own polling
+        self.realtime(byte)
+        return None
+
+    @property
+    def remote_busy(self):
+        return bool(self._remoteq) or any(tag == "remote" for _, tag, _ in self._inflight)
+
     def jog_cancel(self):
         """Stop a jog, including one still queued or not yet parsed by the controller."""
         with self._lock:
@@ -306,6 +363,9 @@ class Grbl:
             return False
         if not job.total:
             self.set_msg("Nothing to run in this file", True)
+            return False
+        if self.remote_busy:
+            self.set_msg("The PC is sending to the controller", True)
             return False
         with self._lock:
             self._cmdq.clear()
@@ -446,6 +506,7 @@ class Grbl:
                 self._log(LOG_TX, "[reset]")
                 with self._lock:
                     self._cmdq.clear()
+                    self._remoteq.clear()
                     self._inflight.clear()
                 if self.job is not None and self.job.active:
                     self.job.state = PiJob.ABORTED
@@ -459,6 +520,7 @@ class Grbl:
 
         if self.connected:
             self._send_job_lines()
+            self._send_remote_lines()
             self._send_commands()
 
         period = self.POLL_S if self.connected else self.POLL_SLOW_S
@@ -488,6 +550,28 @@ class Grbl:
         self.sent_lines.append(line)
         self._log(LOG_TX, line)
 
+    def _send_remote_lines(self):
+        used = sum(n for n, _, _ in self._inflight)
+        while self._remoteq:
+            text = self._remoteq[0]
+            data = (text + "\n").encode("utf-8", "replace")
+            if self._inflight and used + len(data) > self.rx_buffer:
+                break
+            with self._lock:
+                self._remoteq.popleft()
+            self._write(data)
+            self._inflight.append((len(data), "remote", text))
+            self.sent_lines.append(text)
+            used += len(data)
+            r = self.remote
+            if r is not None:
+                r.sent += 1
+
+    def _to_pc(self, line):
+        b = self.bridge
+        if b is not None and self.remote is not None:
+            b.send_line(line)
+
     def _send_job_lines(self):
         j = self.job
         if j is None or j.state != PiJob.RUNNING:
@@ -514,6 +598,7 @@ class Grbl:
             self.connected = True
             self.set_msg("Connected")
         if s.startswith("<"):
+            self.last_status = s
             self._parse_status(s)
             if self._after_connect:
                 self._after_connect = False
@@ -530,6 +615,10 @@ class Grbl:
             self._log(LOG_ERR, s)
             self._reply(code)
             return
+        if self.remote is not None and s not in ("ok",) and not s.startswith("error"):
+            if (self._inflight and self._inflight[0][1] == "remote") or \
+                    s.startswith(("ALARM:", "[MSG:", "Grbl ", "[PRB:")):
+                self._to_pc(s)
         if s.startswith("ALARM:"):
             self._log(LOG_ERR, s)
             try:
@@ -540,6 +629,7 @@ class Grbl:
             self.set_msg(f"Alarm {code}: {alarm_text(code)}", True)
             with self._lock:
                 self._cmdq.clear()  # anything queued behind a failed probe or homing must not run
+                self._remoteq.clear()
             j = self.job
             if j is not None and j.active:
                 j.state = PiJob.ABORTED
@@ -553,6 +643,7 @@ class Grbl:
                 self.version = s.split("[")[0].strip()
                 with self._lock:
                     self._cmdq.clear()
+                    self._remoteq.clear()
                     self._inflight.clear()
                 self.sd_files_loading = False
                 j = self.job
@@ -614,6 +705,23 @@ class Grbl:
                 self.set_msg(f"Error {code}: {error_text(code)}", True)
             return
         _, tag, ref = self._inflight.popleft()
+        if tag == "remote":
+            self._to_pc("ok" if code is None else f"error:{code}")
+            r = self.remote
+            if r is not None:
+                now = time.monotonic()
+                if r.stream_start is None or now - r.last_at > 3.0:
+                    r.stream_start = now
+                    r.stream_lines = 0
+                r.acked += 1
+                r.stream_lines += 1
+                r.last_line = ref
+                r.last_at = now
+                if code is not None:
+                    r.errors += 1
+                    self._log(LOG_ERR, f"PC line {ref!r}: error {code}")
+            self._changed()
+            return
         if tag == "job":
             j = self.job
             if j is not None:

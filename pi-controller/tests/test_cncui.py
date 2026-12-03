@@ -230,3 +230,103 @@ class UITest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BridgeTest(unittest.TestCase):
+    """A PC sender connected over TCP streams a file through the Pi."""
+
+    def setUp(self):
+        import socket
+
+        from cncui.bridge import Bridge
+
+        self.sim = SimGrbl(speed=30.0, start_in_alarm=False)
+        self.g = G.Grbl(SimLink(self.sim))
+        self.g.start()
+        self.assertTrue(wait(lambda: self.g.connected and self.g.settings))
+        self.bridge = Bridge(self.g, port=0, host="127.0.0.1")
+        self.assertTrue(self.bridge.start())
+        port = self.bridge.sock.getsockname()[1]
+        self.c = socket.create_connection(("127.0.0.1", port), timeout=5)
+        self.buf = b""
+
+    def tearDown(self):
+        self.c.close()
+        self.bridge.close()
+        self.g.shutdown()
+
+    def readline(self, timeout=5.0):
+        import socket
+
+        end = time.time() + timeout
+        while b"\n" not in self.buf:
+            self.c.settimeout(max(0.01, end - time.time()))
+            try:
+                d = self.c.recv(4096)
+            except socket.timeout:
+                return None
+            if not d:
+                return None
+            self.buf += d
+        line, _, self.buf = self.buf.partition(b"\n")
+        return line.decode().strip()
+
+    def test_banner_status_and_settings(self):
+        self.assertTrue(self.readline().startswith("Grbl 1.3a"))
+        self.assertTrue(wait(lambda: self.g.remote is not None))
+        self.c.sendall(b"?")
+        self.assertTrue(self.readline().startswith("<Idle|MPos:"))
+        self.c.sendall(b"$$\n")
+        lines = []
+        while True:
+            ln = self.readline()
+            lines.append(ln)
+            if ln == "ok" or ln is None:
+                break
+        self.assertIn("$30=12000", lines)
+        self.assertEqual(lines[-1], "ok")
+
+    def test_char_counting_stream(self):
+        self.readline()
+        prog = [gcode.clean_line(x) for x in demo_program() * 2]
+        prog = [x for x in prog if x]
+        inflight, i, oks = [], 0, 0
+        statuses = 0
+        while oks < len(prog):
+            while i < len(prog) and sum(inflight) + len(prog[i]) + 1 <= 127:
+                self.c.sendall((prog[i] + "\n").encode())
+                inflight.append(len(prog[i]) + 1)
+                i += 1
+            self.c.sendall(b"?")
+            ln = self.readline()
+            self.assertIsNotNone(ln)
+            if ln.startswith("<"):
+                statuses += 1
+                continue
+            self.assertEqual(ln, "ok")
+            inflight.pop(0)
+            oks += 1
+        self.assertGreater(statuses, 0)
+        self.assertTrue(wait(lambda: self.g.state == G.ST_IDLE, 20))
+        self.assertFalse(self.sim.overflow)
+        self.assertEqual([x for x in self.sim.received if x in prog][-len(prog):], prog)
+        self.assertEqual(self.g.remote.acked, len(prog))
+        # the Pi's own job is refused while the PC has lines waiting
+        self.g._remoteq.append("G0 X1")
+        job = gcode.Job("x")
+        job.lines = ["G0 X1"]
+        self.assertFalse(self.g.start_job(job))
+        self.g._remoteq.clear()
+
+    def test_pi_job_blocks_pc_lines(self):
+        self.readline()
+        self.g.job = G.PiJob(gcode.Job("x"))
+        self.c.sendall(b"G0 X5\n")
+        self.assertEqual(self.readline(), "error:8")
+        self.g.job = None
+
+    def test_disconnect(self):
+        self.readline()
+        self.assertTrue(wait(lambda: self.g.remote is not None))
+        self.c.close()
+        self.assertTrue(wait(lambda: self.g.remote is None))

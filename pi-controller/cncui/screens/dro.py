@@ -52,6 +52,17 @@ class DroScreen(Screen):
         r = pygame.Rect(M, CARD_Y, W - 2 * M, CARD_H)
         j = g.job
         x, w = r.x + 20, r.w - 40
+        rm = g.remote
+        if j is None and not g.sd_running and rm is not None and (rm.streaming or g.state in (G.ST_RUN, G.ST_HOLD)):
+            gfx.inset(c, r, gfx.PANEL)
+            gfx.text(c, f"PC sender  {rm.peer}", 28, gfx.TEXT, x, r.y + 12, w=w)
+            el = (_now() - rm.stream_start) if rm.stream_start else 0
+            gfx.text(c, f"{rm.stream_lines} lines   Elapsed {fmt_duration(el)}" +
+                     (f"   {rm.errors} errors" if rm.errors else ""), 24, gfx.DIM, x, r.y + 56, w=w)
+            gfx.text(c, f"Feed {g.feed:.0f} ({g.ov[0]}%)   Spindle {g.spindle:.0f} ({g.ov[2]}%)", 24, gfx.DIM, x,
+                     r.y + 90, w=w)
+            gfx.text(c, "Sent: " + rm.last_line, 22, gfx.YELLOW, x, r.y + 126, w=w)
+            return
         if j is not None or g.sd_running:
             gfx.inset(c, r, gfx.PANEL)
             if j is not None:
@@ -120,9 +131,12 @@ class DroScreen(Screen):
         g = self.grbl
         j = g.job
         prev = pygame.Rect(M, LOW_Y, PREV_W, LOW_H)
-        job = j.job if j is not None else self.app.loaded
+        pc_job = j is None and g.remote is not None and g.job_active
+        job = j.job if j is not None else (None if (pc_job or g.sd_running) else self.app.loaded)
         done = j.exec_seg if (j is not None and j.active) else (len(job.segs) if (j and j.state == PiJob.DONE) else None)
-        title = "" if job else ("SD card job: no preview" if g.sd_running else "No file loaded")
+        title = "" if job else ("SD card job: no preview" if g.sd_running else
+                                ("Job from the PC: no preview" if g.remote is not None and g.job_active
+                                 else "No file loaded"))
         self.app.preview.draw(c, prev, job, g.wpos if g.connected else None, done, title)
         bx = M + PREV_W + GAP
         bw = W - M - bx

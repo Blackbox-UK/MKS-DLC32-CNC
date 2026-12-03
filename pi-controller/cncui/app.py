@@ -20,6 +20,7 @@ DEFAULTS = {
     "files": {"dir": "~/gcode", "usb": "/media"},
     "stream": {"rx_buffer": "127", "status_ms": "200"},
     "encoder": {"enabled": "no", "pin_a": "17", "pin_b": "27", "pin_button": "22"},
+    "bridge": {"enabled": "yes", "port": "23"},
 }
 
 
@@ -99,6 +100,7 @@ class App:
         self.grbl = G.Grbl(link or make_link(cfg), rx_buffer=cfg.getint("stream", "rx_buffer"),
                            status_ms=cfg.getint("stream", "status_ms"))
         self.encoder = None
+        self.bridge = None
         from .screens import make_screens
 
         self.screens = make_screens(self)
@@ -262,7 +264,7 @@ class App:
             m, col = "Alarm: unlock or home", gfx.lighten(gfx.RED, 80)
         else:
             m, col = (g.version or ("Waiting for the controller" if g.link_open else "Opening the link")), gfx.DIM
-        right = 118
+        right = 118 if g.remote is None else 170
         from .ui import wrap
 
         lines = wrap(m, 22, W - 228 - right)
@@ -271,7 +273,7 @@ class App:
         else:
             gfx.text(c, lines[0], 22, col, 224, 8, w=W - 228 - right)
             gfx.text(c, " ".join(lines[1:]), 22, col, 224, 38, w=W - 228 - right)
-        gfx.text(c, self.grbl.link.name, 22, gfx.DIM, W - right, 0, w=right - 52, h=BAR_H, align="right")
+        gfx.text(c, self.grbl.link.name + (" + PC" if g.remote is not None else ""), 22, gfx.DIM, W - right, 0, w=right - 52, h=BAR_H, align="right")
         gfx.led(c, W - 28, BAR_H // 2, 12, gfx.GREEN if g.connected else gfx.YELLOW if g.link_open else gfx.RED)
 
     def _draw_nav(self, c):
@@ -348,6 +350,9 @@ class App:
 
     def run(self):
         self.grbl.start()
+        from .bridge import start_bridge
+
+        self.bridge = start_bridge(self)
         if self.cfg.getboolean("encoder", "enabled"):
             from .encoder import start_encoder
 
@@ -387,6 +392,8 @@ class App:
                 clock.tick(fps)
         finally:
             self.ui.cancel()
+            if self.bridge:
+                self.bridge.close()
             self.grbl.shutdown()
             if self.encoder:
                 self.encoder.close()

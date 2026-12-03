@@ -26,6 +26,7 @@ screen are tested against a built-in simulated controller (`tests/`, `tools/scre
 | Files | **Pi**: G-code in `~/gcode` and on USB sticks, streamed from the Pi (with preview, size, time estimate and live line tracking). **SD card**: files on the DLC32's card (`$SD/List`, `$SD/Run`). Run asks first |
 | Tool | spindle off / 25 / 50 / 75 / 100 % of `$30` / any rpm, flood and mist, feed / spindle / rapid overrides |
 | Code | console of what was sent and received, the job's current line, keyboard to send any command (with history), quick `$$ $# $G $I ?` |
+| (all) | **Network bridge**: a G-code sender on a PC drives the DLC32 through the Pi over the network while the screen keeps the live readout (see below) |
 | Setup | link (direct UART, USB, WiFi, demo), probe settings (plate thickness, feed, distance, lift), brightness and auto-dim, reset controller, controller settings, restart app, shut down the Pi, about |
 | Network | the DLC32's WiFi: status, scan, join (password on the keyboard), hotspot, off. Same `$Net/...` commands as the TFT43 |
 
@@ -77,6 +78,28 @@ Logs: `journalctl -u cncui -f`. Settings: `~/.config/cncui/cncui.ini` (see
 [install/cncui.ini.example](install/cncui.ini.example)). Put G-code in `~/gcode` or on a USB
 stick.
 
+## Using a PC program over the network
+
+The Pi is also a network bridge: a G-code sender on a PC connects to the **Pi** (not the
+DLC32) on **TCP port 23** and talks plain Grbl, exactly as if it were plugged into the
+controller. The Pi passes its commands to the DLC32 over the same direct link and sends
+the replies back, while the screen keeps the live readout. During a job from the PC
+the DRO tab shows "PC sender" with the lines sent, the elapsed time and the last line,
+and Pause, Stop and the feed and spindle overrides still work on the screen. The Pi's IP
+address is in Setup → About.
+
+- **bCNC**: port `socket://<Pi IP>:23`.
+- **Universal Gcode Sender, LightBurn** and other senders with a TCP / network / Ethernet
+  connection for Grbl: the Pi's IP, port 23.
+- Senders that only know serial ports (Candle, CNCjs…): map a virtual COM port to
+  `<Pi IP>:23` with a serial-to-TCP tool on the PC.
+
+One PC at a time; a new connection replaces the old one. While the Pi runs a job itself,
+the PC's command lines are refused (`error:8`), and the Pi won't start a job while the PC
+is sending. The PC's `?` is answered from the Pi's own status polling, so the controller
+isn't polled twice. Anyone on your network can control the machine through the bridge:
+turn it off with `[bridge] enabled = no` in the settings file if that isn't wanted.
+
 ## Running on a PC (demo)
 
 ```sh
@@ -94,6 +117,7 @@ python3 tools/screenshots.py            # regenerate docs/screens
   hold, an alarm or controller reset ends it. Stop = feed hold, then soft reset once stopped
   (as on the TFT43). The line being cut is found by matching the reported position to the
   toolpath.
+- `cncui/bridge.py`: the network bridge (TCP server for a PC sender).
 - `cncui/link.py`: GPIO UART / USB serial, WiFi telnet (port 23), or the simulator.
 - `cncui/gcode.py`: reads a file for streaming, the preview, the size and the time estimate.
 - `cncui/sim.py`: simulated Grbl_Esp32 (motion over time, jog, home, probe, SD jobs,
