@@ -32,6 +32,23 @@ systemctl disable --now hciuart 2>/dev/null || true
 sed -i -e 's/console=serial0,[0-9]* //' -e 's/console=ttyAMA0,[0-9]* //' $CMDLINE
 systemctl disable --now serial-getty@ttyAMA0.service serial-getty@serial0.service 2>/dev/null || true
 
+echo "== Display (Touch Display 2, portrait 720x1280)"
+# Most Pis find the display by themselves. If no DSI display is connected now, add its overlay.
+if grep -qs '^connected' /sys/class/drm/card*-DSI-*/status; then
+  echo "DSI display found"
+elif ! grep -q '^dtoverlay=vc4-kms-dsi-ili9881-7inch' $CONFIG; then
+  echo "No DSI display seen yet: adding dtoverlay=vc4-kms-dsi-ili9881-7inch"
+  echo 'dtoverlay=vc4-kms-dsi-ili9881-7inch' >> $CONFIG
+fi
+
+echo "== Kiosk boot (no rainbow splash, no boot text, no login prompt on the screen)"
+grep -q '^disable_splash=1' $CONFIG || echo 'disable_splash=1' >> $CONFIG
+for opt in quiet loglevel=3 logo.nologo vt.global_cursor_default=0 consoleblank=0; do
+  grep -qw -- "$opt" $CMDLINE || sed -i "1 s/\$/ $opt/" $CMDLINE
+done
+# The app owns the screen. SSH still works; a USB keyboard can still use tty2 (Ctrl+Alt+F2).
+systemctl disable getty@tty1.service 2>/dev/null || true
+
 echo "== Permissions"
 usermod -aG dialout,video,input,render,gpio "$USER_NAME" 2>/dev/null || usermod -aG dialout,video,input,render "$USER_NAME"
 # backlight brightness from the app

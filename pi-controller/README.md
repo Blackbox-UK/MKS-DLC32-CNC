@@ -59,6 +59,8 @@ on the DRO tab it changes the feed override by 1 %. Elsewhere it scrolls lists.
 
 ## Installing on the Pi
 
+**Full step-by-step guide (bare Pi to running machine, wiring, test checklist, troubleshooting): [DEPLOY.md](DEPLOY.md).** Short version:
+
 1. Flash **Raspberry Pi OS Lite (64-bit)**, Bookworm or later, with Raspberry Pi Imager
    (set the user name, WiFi and SSH there).
 2. Connect the display and boot. If the screen stays blank, add
