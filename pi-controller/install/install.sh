@@ -12,7 +12,9 @@ CMDLINE=$BOOT/cmdline.txt
 
 echo "== Packages"
 apt-get update
-apt-get install -y python3-pygame python3-serial python3-gpiozero fonts-dejavu-core
+# SDL draws to the display through KMS + EGL (Mesa), which Pi OS Lite does not install by itself
+apt-get install -y python3-pygame python3-serial python3-gpiozero fonts-dejavu-core \
+    libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri libgbm1
 
 echo "== App to /opt/cncui"
 rm -rf /opt/cncui
