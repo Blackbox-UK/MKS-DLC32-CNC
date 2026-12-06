@@ -241,6 +241,29 @@ class RotateTest(unittest.TestCase):
             self.assertEqual(app.rotate, int(rot))
 
 
+    def test_touch_found_late(self):
+        from cncui.app import App, load_config
+
+        app = App(load_config(None), link=SimLink(SimGrbl()), headless=True)
+        tries = []
+
+        class LateTouch:
+            def __init__(self, path):
+                tries.append(path)
+                if len(tries) < 2:
+                    raise RuntimeError("no touchscreen found in /dev/input")
+                self.path, self.dead = "/dev/input/event4", False
+
+        app._touch_class, app._next_touch_try = LateTouch, 0.0
+        app._open_touch()
+        self.assertIsNone(app.touch)
+        app._open_touch()  # too soon: waits 2 s between tries
+        self.assertEqual(len(tries), 1)
+        app._next_touch_try = 0.0
+        app._open_touch()
+        self.assertEqual(app.touch.path, "/dev/input/event4")
+
+
 if __name__ == "__main__":
     unittest.main()
 

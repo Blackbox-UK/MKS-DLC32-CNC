@@ -161,6 +161,7 @@ class Touch:
         self.parser = TouchParser(xmax, ymax)
         self.q = queue.Queue()
         self._stop = False
+        self.dead = False  # set when the device goes away; the app then looks for it again
         threading.Thread(target=self._run, name="touch", daemon=True).start()
 
     def _absmax(self, code):
@@ -176,6 +177,10 @@ class Touch:
             try:
                 data = os.read(self.fd, size * 64)
             except OSError:
+                self.dead = True
+                break
+            if not data:
+                self.dead = True
                 break
             for i in range(0, len(data) - size + 1, size):
                 _, _, t, c, v = EVENT.unpack_from(data, i)

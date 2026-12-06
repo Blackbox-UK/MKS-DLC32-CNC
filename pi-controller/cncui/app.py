@@ -139,10 +139,9 @@ class App:
             self.screen_surf = self.fb.make_surface()
             self.direct = self.rotate == 0 and (self.fb.w, self.fb.h) == (W, H)
             self.canvas = self.screen_surf if self.direct else pygame.Surface((W, H))
-            try:
-                self.touch = Touch(self.cfg.get("display", "touch", fallback="") or None)
-            except (OSError, RuntimeError) as e:
-                print("touch:", e, flush=True)
+            self._touch_class = Touch
+            self._next_touch_try = 0.0
+            self._open_touch()
             return
         pygame.mouse.set_visible(self.window_scale is not None)
         if self.window_scale:
@@ -158,6 +157,21 @@ class App:
         # draw straight into the display surface when no rotation or scaling is needed
         self.direct = self.rotate == 0 and (sw, sh) == (W, H)
         self.canvas = self.screen_surf if self.direct else pygame.Surface((W, H))
+
+    def _open_touch(self):
+        """Open the touchscreen. At boot the app can start before the touch driver has made its
+        /dev/input device, so the run loop keeps calling this every 2 s until it is found."""
+        now = time.monotonic()
+        if now < self._next_touch_try:
+            return
+        self._next_touch_try = now + 2.0
+        try:
+            self.touch = self._touch_class(self.cfg.get("display", "touch", fallback="") or None)
+            print("touch:", self.touch.path, flush=True)
+        except (OSError, RuntimeError) as e:
+            if not getattr(self, "_touch_err_shown", False):
+                print("touch:", e, "(will keep looking)", flush=True)
+                self._touch_err_shown = True
 
     def present(self):
         if self.headless:
@@ -396,6 +410,12 @@ class App:
                 for e in pygame.event.get():
                     self.handle_event(e)
                     dirty = True
+                if self.fb is not None and (self.touch is None or self.touch.dead):
+                    if self.touch is not None:
+                        print("touch: device lost, looking again", flush=True)
+                        self.touch.close()
+                        self.touch = None
+                    self._open_touch()
                 if self.touch is not None:
                     from .fbdev import DOWN, MOVE
 
