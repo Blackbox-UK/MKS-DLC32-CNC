@@ -316,9 +316,24 @@ shutdown protects the SD card.
   say `720,1280`.
 
 ### Touch is in the wrong place or mirrored
-The app runs in the panel's own portrait orientation, so touch should line up. If the display
-is mounted upside down, set `rotate = 180` under `[display]` in the settings file (rotates the
-image and the touch together). If touch alone is mirrored, add touch options to the display
+The app runs in the panel's own portrait orientation, so touch should line up.
+
+### Display mounted upside down (turn it 180°)
+Turn the boot text and the app in the kernel, then turn only the touch in the app. This
+survives reboots and costs no CPU:
+```sh
+grep -q 'rotate=180' /boot/firmware/cmdline.txt || \
+  sudo sed -i '1 s/$/ video=DSI-1:720x1280@60,rotate=180/' /boot/firmware/cmdline.txt
+nano ~/.config/cncui/cncui.ini   # under [display]: rotate = 0 and touch_rotate = 180
+sudo reboot
+```
+Don't set `rotate = 180` in the app as well: the kernel and the app would each turn the picture,
+the two turns cancel out, so the picture is back to how it was while the touch stays turned. Without the cmdline.txt
+change, `rotate = 180` on its own turns the app's picture and touch together (but not the boot
+text).
+
+### Touch alone is mirrored
+If touch alone is mirrored, add touch options to the display
 overlay line in `/boot/firmware/config.txt`, e.g.
 `dtoverlay=vc4-kms-dsi-ili9881-7inch,invx,invy`, and reboot.
 

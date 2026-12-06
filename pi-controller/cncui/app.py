@@ -14,8 +14,8 @@ from .ui import BAR_H, H, NAV_H, NAV_Y, UI, W, Confirm, Keyboard, NumPad
 
 DEFAULTS = {
     "link": {"type": "serial", "port": "/dev/serial0", "baud": "115200", "host": "", "telnet_port": "23"},
-    "display": {"rotate": "0", "fullscreen": "yes", "dim_minutes": "10", "dim_level": "15", "fps": "20",
-                "brightness": "100"},
+    "display": {"rotate": "0", "touch_rotate": "", "fullscreen": "yes", "dim_minutes": "10", "dim_level": "15",
+                "fps": "20", "brightness": "100"},
     "jog": {"steps": "0.1, 1, 10, 50", "feeds": "300, 1000, 2500", "z_feed_max": "600"},
     "probe": {"thickness": "0.0", "feed": "80", "distance": "50", "retract": "5"},
     "files": {"dir": "~/gcode", "usb": "/media"},
@@ -117,6 +117,10 @@ class App:
     # ---------------------------------------------------------------- display
     def _init_display(self):
         self.rotate = self.cfg.getint("display", "rotate") % 360
+        # touch_rotate: empty = same as rotate. Set it on its own when the kernel already turns the
+        # picture (video=...,rotate=180 in cmdline.txt) but the touch still needs turning.
+        tr = self.cfg.get("display", "touch_rotate", fallback="").strip()
+        self.touch_rotate = int(tr) % 360 if tr else self.rotate
         if self.headless:
             os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
         pygame.display.init()
@@ -176,9 +180,10 @@ class App:
         else:
             pygame.display.flip()
 
-    def to_canvas(self, fx, fy):
-        """Display position as fractions 0..1 -> canvas pixels (undoing rotation and scaling)."""
-        r = self.rotate
+    def to_canvas(self, fx, fy, r=None):
+        """Touch position as fractions 0..1 -> canvas pixels (undoing rotation and scaling)."""
+        if r is None:
+            r = self.touch_rotate
         if r == 90:
             fx, fy = fy, 1 - fx
         elif r == 180:
@@ -194,7 +199,7 @@ class App:
         ox, oy = (sw - cw * s) / 2, (sh - ch * s) / 2
         fx = (pos[0] - ox) / (cw * s)
         fy = (pos[1] - oy) / (ch * s)
-        return self.to_canvas(fx, fy)
+        return self.to_canvas(fx, fy, self.rotate)
 
     # ---------------------------------------------------------------- overlays and helpers
     def show(self, screen):

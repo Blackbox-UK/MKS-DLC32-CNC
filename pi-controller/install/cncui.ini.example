@@ -17,8 +17,12 @@ backend = auto
 fbdev = /dev/fb0
 # touchscreen input device; empty = find it automatically
 touch =
-# 0 = the panel's own portrait orientation, 180 = mounted upside down
+# 0 = the panel's own portrait orientation, 180 = mounted upside down.
+# If cmdline.txt has video=DSI-1:720x1280@60,rotate=180, the kernel already turns the picture
+# (boot text and app): then use rotate = 0 and touch_rotate = 180.
 rotate = 0
+# touch orientation; empty = same as rotate
+touch_rotate =
 fullscreen = yes
 # dim the backlight after this many idle minutes (0 = never; never while a job runs)
 dim_minutes = 10

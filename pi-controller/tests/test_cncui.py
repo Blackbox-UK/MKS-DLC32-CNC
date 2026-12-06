@@ -228,6 +228,19 @@ class UITest(unittest.TestCase):
             app.grbl.shutdown()
 
 
+class RotateTest(unittest.TestCase):
+    def test_touch_rotate(self):
+        from cncui.app import App, load_config
+
+        for rot, trot, want in (("180", "", (712, 1267)), ("0", "180", (712, 1267)), ("0", "", (7, 12))):
+            cfg = load_config(None)
+            cfg.set("display", "rotate", rot)
+            cfg.set("display", "touch_rotate", trot)
+            app = App(cfg, link=SimLink(SimGrbl()), headless=True)
+            self.assertEqual(app.to_canvas(0.01, 0.01), want)
+            self.assertEqual(app.rotate, int(rot))
+
+
 if __name__ == "__main__":
     unittest.main()
 
