@@ -21,11 +21,19 @@ def main(argv=None):
         cfg.set("link", "type", "demo")
         cfg.path = None  # demo settings are not saved
         cfg.set("bridge", "port", "2323")  # port 23 needs privileges on a PC
-    if args.window is None and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
-        os.environ.setdefault("SDL_VIDEODRIVER", "kmsdrm")
+    backend = cfg.get("display", "backend", fallback="auto").lower()
+    no_desktop = not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY")
+    framebuffer = None
+    if args.window is None and no_desktop:
+        if backend in ("auto", "fbdev") and os.path.exists(cfg.get("display", "fbdev", fallback="/dev/fb0")):
+            # draw straight into the Linux framebuffer (no GPU / EGL needed): see fbdev.py
+            framebuffer = cfg.get("display", "fbdev", fallback="/dev/fb0")
+            os.environ["SDL_VIDEODRIVER"] = "dummy"
+        else:
+            os.environ.setdefault("SDL_VIDEODRIVER", "kmsdrm")
     # systemctl stop / restart: exit cleanly so the backlight is restored and the link closed
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    app = App(cfg, window_scale=args.window)
+    app = App(cfg, window_scale=args.window, framebuffer=framebuffer)
     action = app.run()
     if action == "shutdown":
         subprocess.call(["sudo", "-n", "/usr/bin/systemctl", "poweroff"])

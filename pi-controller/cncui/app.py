@@ -82,8 +82,11 @@ class Backlight:
 
 
 class App:
-    def __init__(self, cfg, link=None, window_scale=None, headless=False):
+    def __init__(self, cfg, link=None, window_scale=None, headless=False, framebuffer=None):
         self.cfg = cfg
+        self.framebuffer = framebuffer
+        self.fb = None
+        self.touch = None
         self.headless = headless
         self.window_scale = window_scale
         self.running = True
@@ -123,6 +126,20 @@ class App:
             self.canvas = pygame.Surface((W, H))
             self.direct = False
             return
+        if self.framebuffer:
+            from .fbdev import FrameBuffer, Touch
+
+            pygame.display.set_mode((1, 1))  # dummy driver: fonts and surfaces need an initialised display
+            self.fb = FrameBuffer(self.framebuffer)
+            self.fb.unblank()
+            self.screen_surf = self.fb.make_surface()
+            self.direct = self.rotate == 0 and (self.fb.w, self.fb.h) == (W, H)
+            self.canvas = self.screen_surf if self.direct else pygame.Surface((W, H))
+            try:
+                self.touch = Touch(self.cfg.get("display", "touch", fallback="") or None)
+            except (OSError, RuntimeError) as e:
+                print("touch:", e, flush=True)
+            return
         pygame.mouse.set_visible(self.window_scale is not None)
         if self.window_scale:
             size = (int(W * self.window_scale), int(H * self.window_scale))
@@ -154,7 +171,10 @@ class App:
                 self.screen_surf.blit(img, ((sw - img.get_width()) // 2, (sh - img.get_height()) // 2))
             else:
                 self.screen_surf.blit(img, (0, 0))
-        pygame.display.flip()
+        if self.fb is not None:
+            self.fb.show(self.screen_surf)
+        else:
+            pygame.display.flip()
 
     def to_canvas(self, fx, fy):
         """Display position as fractions 0..1 -> canvas pixels (undoing rotation and scaling)."""
@@ -371,6 +391,15 @@ class App:
                 for e in pygame.event.get():
                     self.handle_event(e)
                     dirty = True
+                if self.touch is not None:
+                    from .fbdev import DOWN, MOVE
+
+                    for kind, fx, fy in self.touch.events():
+                        x, y = self.to_canvas(fx, fy)
+                        t = pygame.FINGERDOWN if kind == DOWN else pygame.FINGERMOTION if kind == MOVE \
+                            else pygame.FINGERUP
+                        self._touch(t, x, y)
+                        dirty = True
                 if self.ui.tick():
                     dirty = True
                 if self.grbl.seq != last_seq:
@@ -402,6 +431,11 @@ class App:
             if self.encoder:
                 self.encoder.close()
             self.wake()
+            if self.touch is not None:
+                self.touch.close()
+            if self.fb is not None:
+                self.screen_surf.fill((0, 0, 0))
+                self.fb.show(self.screen_surf)
             pygame.quit()
         return self.exit_action
 

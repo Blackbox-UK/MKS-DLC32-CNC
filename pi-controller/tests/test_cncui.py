@@ -330,3 +330,42 @@ class BridgeTest(unittest.TestCase):
         self.assertTrue(wait(lambda: self.g.remote is not None))
         self.c.close()
         self.assertTrue(wait(lambda: self.g.remote is None))
+
+
+class FbdevTest(unittest.TestCase):
+    def test_framebuffer_copy_and_touch_parser(self):
+        import pygame
+
+        from cncui import fbdev
+
+        pygame.display.init()
+        pygame.display.set_mode((1, 1))
+        for bpp, stride in ((32, 720 * 4), (16, 720 * 2), (32, 3000)):
+            with tempfile.NamedTemporaryFile(delete=False) as f:
+                f.write(bytes(stride * 1280))
+            fb = fbdev.FrameBuffer(f.name, size=(720, 1280), bpp=bpp, stride=stride)
+            s = fb.make_surface()
+            s.fill((255, 0, 0))
+            s.fill((0, 0, 255), (10, 20, 1, 1))
+            fb.show(s)
+            fb.close()
+            data = open(f.name, "rb").read()
+            os.unlink(f.name)
+            px = 20 * stride + 10 * bpp // 8
+            if bpp == 32:
+                self.assertEqual(data[0:4], b"\x00\x00\xff\x00")      # red, XRGB8888 little-endian
+                self.assertEqual(data[px:px + 4], b"\xff\x00\x00\x00")  # blue
+            else:
+                self.assertEqual(data[0:2], b"\x00\xf8")
+                self.assertEqual(data[px:px + 2], b"\x1f\x00")
+        p = fbdev.TouchParser(719, 1279)
+        E = fbdev
+        seq = [(E.EV_ABS, E.ABS_MT_SLOT, 0), (E.EV_ABS, E.ABS_MT_TRACKING_ID, 5),
+               (E.EV_ABS, E.ABS_MT_POSITION_X, 360), (E.EV_ABS, E.ABS_MT_POSITION_Y, 640),
+               (E.EV_KEY, E.BTN_TOUCH, 1), (E.EV_SYN, E.SYN_REPORT, 0),
+               (E.EV_ABS, E.ABS_MT_POSITION_X, 400), (E.EV_SYN, E.SYN_REPORT, 0),
+               (E.EV_ABS, E.ABS_MT_TRACKING_ID, -1), (E.EV_KEY, E.BTN_TOUCH, 0), (E.EV_SYN, E.SYN_REPORT, 0)]
+        out = [x for x in (p.feed(*e) for e in seq) if x]
+        self.assertEqual([o[0] for o in out], ["down", "move", "up"])
+        self.assertAlmostEqual(out[0][1], 360 / 719)
+        self.assertAlmostEqual(out[1][1], 400 / 719)

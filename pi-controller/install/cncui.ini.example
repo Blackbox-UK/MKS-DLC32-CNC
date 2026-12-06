@@ -11,6 +11,12 @@ host =
 telnet_port = 23
 
 [display]
+# auto / fbdev = draw straight into the Linux framebuffer (/dev/fb0, no GPU needed, the default
+# on the Pi); sdl = SDL's KMS/EGL output (did not show anything on a Pi 3B + Touch Display 2)
+backend = auto
+fbdev = /dev/fb0
+# touchscreen input device; empty = find it automatically
+touch =
 # 0 = the panel's own portrait orientation, 180 = mounted upside down
 rotate = 0
 fullscreen = yes

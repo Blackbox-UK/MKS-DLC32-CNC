@@ -309,6 +309,11 @@ shutdown protects the SD card.
   sudo reboot
   ```
 - Screen on but the app isn't showing: `journalctl -u cncui -b` shows why.
+- The app draws straight into the Linux framebuffer (`/dev/fb0`) and reads touch straight from
+  the touchscreen device, so it doesn't depend on the GPU. (SDL's own KMS/EGL output showed
+  nothing at all on a Pi 3B with Touch Display 2, even with the Mesa EGL libraries installed.)
+  `ls -l /dev/fb0` should show group `video`; `cat /sys/class/graphics/fb0/virtual_size` should
+  say `720,1280`.
 
 ### Touch is in the wrong place or mirrored
 The app runs in the panel's own portrait orientation, so touch should line up. If the display
@@ -362,7 +367,8 @@ SD card out and edit its files on the PC.
 
 `install/install.sh` does only these things, in order, so they can be done or undone by hand:
 
-1. `apt install python3-pygame python3-serial python3-gpiozero fonts-dejavu-core`
+1. `apt install python3-pygame python3-serial python3-gpiozero fonts-dejavu-core` (plus the Mesa
+   EGL/GBM libraries, only used if `backend = sdl`)
 2. Copies `cncui/` to `/opt/cncui`; creates `~/.config/cncui/cncui.ini` (only if missing) and
    `~/gcode` with the demo file.
 3. **UART for the DLC32**, in `/boot/firmware/config.txt`:
@@ -385,7 +391,7 @@ SD card out and edit its files on the PC.
    [Service]
    User=cnc
    WorkingDirectory=/opt/cncui
-   Environment=SDL_VIDEODRIVER=kmsdrm          # draw straight to the display, no desktop
+   ExecStartPre=+…  # unbinds the text console from /dev/fb0 while the app runs (rebound on stop)
    AmbientCapabilities=CAP_NET_BIND_SERVICE    # network bridge on port 23 without root
    ExecStart=/usr/bin/python3 -m cncui --config /home/cnc/.config/cncui/cncui.ini
    Restart=always
