@@ -332,6 +332,13 @@ the two turns cancel out, so the picture is back to how it was while the touch s
 change, `rotate = 180` on its own turns the app's picture and touch together (but not the boot
 text).
 
+### Touch does nothing at all
+`journalctl -u cncui -b | grep -i touch` says `no touchscreen found`, and
+`sudo dmesg | grep -i goodix` shows `I2C communication failure: -5`: the touch chip wasn't
+powered yet when its driver started. The installer's `cncui-touch` service retries it at boot;
+check it with `journalctl -u cncui-touch -b`, or run `sudo /usr/local/sbin/cncui-touch` by
+hand. The app picks the touchscreen up by itself within 2 seconds once it appears.
+
 ### Touch alone is mirrored
 If touch alone is mirrored, add touch options to the display
 overlay line in `/boot/firmware/config.txt`, e.g.
@@ -411,8 +418,13 @@ SD card out and edit its files on the PC.
    ExecStart=/usr/bin/python3 -m cncui --config /home/cnc/.config/cncui/cncui.ini
    Restart=always
    ```
+8. **Touch start-up retry** `cncui-touch.service` (runs `/usr/local/sbin/cncui-touch` once at
+   boot). The Touch Display 2's touch chip is powered through the panel, and if its driver
+   starts first it fails with `Goodix-TS ... I2C communication failure: -5` and gives up. The
+   script retries it for up to a minute, and does nothing if touch already works.
 
-To remove it: `sudo systemctl disable --now cncui && sudo rm -r /opt/cncui
+To remove it: `sudo systemctl disable --now cncui cncui-touch && sudo rm -r /opt/cncui
+/usr/local/sbin/cncui-touch /etc/systemd/system/cncui-touch.service
 /etc/systemd/system/cncui.service /etc/sudoers.d/cncui /etc/udev/rules.d/9?-cncui-*.rules`, and
 take the lines above back out of `config.txt` / `cmdline.txt`.
 

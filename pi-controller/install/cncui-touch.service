@@ -1,0 +1,11 @@
+[Unit]
+Description=Start the Touch Display 2 touchscreen if it failed at boot
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/cncui-touch
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

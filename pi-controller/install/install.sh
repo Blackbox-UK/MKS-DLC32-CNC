@@ -68,8 +68,10 @@ udevadm control --reload-rules || true
 
 echo "== Service"
 sed -e "s#@USER@#$USER_NAME#" -e "s#@HOME@#$USER_HOME#" "$SRC/install/cncui.service" > /etc/systemd/system/cncui.service
+install -m 755 "$SRC/install/cncui-touch.sh" /usr/local/sbin/cncui-touch
+install -m 644 "$SRC/install/cncui-touch.service" /etc/systemd/system/cncui-touch.service
 systemctl daemon-reload
-systemctl enable cncui.service
+systemctl enable cncui.service cncui-touch.service
 # boot to the console, not a desktop (the app draws straight to the display)
 systemctl set-default multi-user.target
 
