@@ -96,6 +96,8 @@ class SetupScreen(Screen):
         app.bright = max(5, min(100, app.bright + d))
         if not app.backlight.set_pct(app.bright):
             self.grbl.set_msg("Brightness: no access to the backlight", True)
+        app.cfg.set("display", "brightness", str(app.bright))
+        save_config(app.cfg)
 
     def set_dim(self):
         cfg = self.app.cfg

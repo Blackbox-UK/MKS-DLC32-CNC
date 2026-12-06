@@ -1,6 +1,7 @@
 """Run the controller UI:  python3 -m cncui [--demo] [--window 0.6] [--config PATH]"""
 import argparse
 import os
+import signal
 import subprocess
 import sys
 
@@ -22,6 +23,8 @@ def main(argv=None):
         cfg.set("bridge", "port", "2323")  # port 23 needs privileges on a PC
     if args.window is None and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
         os.environ.setdefault("SDL_VIDEODRIVER", "kmsdrm")
+    # systemctl stop / restart: exit cleanly so the backlight is restored and the link closed
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     app = App(cfg, window_scale=args.window)
     action = app.run()
     if action == "shutdown":

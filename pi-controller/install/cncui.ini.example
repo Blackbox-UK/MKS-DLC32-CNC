@@ -16,6 +16,8 @@ rotate = 0
 fullscreen = yes
 # dim the backlight after this many idle minutes (0 = never; never while a job runs)
 dim_minutes = 10
+# backlight % at start (Setup's brightness buttons change it)
+brightness = 100
 dim_level = 15
 fps = 20
 

@@ -14,7 +14,8 @@ from .ui import BAR_H, H, NAV_H, NAV_Y, UI, W, Confirm, Keyboard, NumPad
 
 DEFAULTS = {
     "link": {"type": "serial", "port": "/dev/serial0", "baud": "115200", "host": "", "telnet_port": "23"},
-    "display": {"rotate": "0", "fullscreen": "yes", "dim_minutes": "10", "dim_level": "15", "fps": "20"},
+    "display": {"rotate": "0", "fullscreen": "yes", "dim_minutes": "10", "dim_level": "15", "fps": "20",
+                "brightness": "100"},
     "jog": {"steps": "0.1, 1, 10, 50", "feeds": "300, 1000, 2500", "z_feed_max": "600"},
     "probe": {"thickness": "0.0", "feed": "80", "distance": "50", "retract": "5"},
     "files": {"dir": "~/gcode", "usb": "/media"},
@@ -90,7 +91,10 @@ class App:
         self.ui = UI(self)
         self.preview = Preview()
         self.backlight = Backlight()
-        self.bright = self.backlight.get_pct() or 100
+        # start at the saved brightness: the backlight may have been left dimmed (or off) by a
+        # previous run that was killed while dimmed
+        self.bright = max(10, min(100, cfg.getint("display", "brightness", fallback=100)))
+        self.backlight.set_pct(self.bright)
         self.dimmed = False
         self.last_touch = time.monotonic()
         self.loaded = None          # gcode.Job loaded from the Pi's files
