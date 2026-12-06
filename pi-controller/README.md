@@ -6,8 +6,8 @@ to the **MKS DLC32**. It replaces the TFT43 screen and keeps its look and its se
 using the extra room on the 7" display for larger readouts, a toolpath preview, and
 running G-code straight from the Pi.
 
-No third-party sender (CNCjs, bCNC, …): just Python 3, pygame (SDL2) drawing directly to
-the display through KMS/DRM (no desktop), and pyserial. All come from the stock
+No third-party sender (CNCjs, bCNC, …): just Python 3, pygame for drawing (straight into
+the Linux framebuffer on the Pi: no desktop or GPU needed), and pyserial. All come from the stock
 Raspberry Pi OS packages.
 
 Status: **not yet tested on the Pi or the machine.** The protocol, the job streaming and every
