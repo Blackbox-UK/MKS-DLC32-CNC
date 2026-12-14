@@ -6,7 +6,8 @@
 
     [cnc]
     name = 3018 CNC
-    host = 192.168.1.50   ; the DLC32's IP on your WiFi
+    pi_url = http://192.168.1.40:8081   ; the Pi controller's status feed (used first)
+    host = 192.168.1.50   ; the DLC32's IP on your WiFi (fallback while the Pi is off)
     poll_ms = 500
     webcam_url =          ; optional camera snapshot URL, e.g. http://cnc-pi:8081/?action=snapshot
 
@@ -64,15 +65,14 @@ def from_parser(cp):
                 "kind": "cnc",
                 "name": sec.get("name", "CNC"),
                 "host": sec.get("host", "").strip(),
+                "pi_url": _url(sec.get("pi_url", "").strip()),
                 "port": sec.getint("port", 23),
                 "poll_ms": sec.getint("poll_ms", 500),
                 "webcam_url": sec.get("webcam_url", "").strip(),
                 "webcam_rotation": sec.getint("webcam_rotation", 0),
             })
         elif name.startswith("printer"):
-            url = sec.get("url", "").strip()
-            if url and "://" not in url:
-                url = "http://" + url
+            url = _url(sec.get("url", "").strip())
             c.machines.append({
                 "kind": "printer",
                 "name": sec.get("name", "3D printer"),
@@ -82,3 +82,7 @@ def from_parser(cp):
                 "web_url": sec.get("web_url", "").strip(),
             })
     return c
+
+
+def _url(u):
+    return "http://" + u if u and "://" not in u else u

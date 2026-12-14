@@ -97,6 +97,79 @@ class FakeDlc32:
 
 
 # --------------------------------------------------------------------------------------
+# Pi controller status feed (docs/PI_STATUS_FEED.md)
+# --------------------------------------------------------------------------------------
+class FakePi:
+    """The Pi controller's GET /api/status, driven by a FakeDlc32's motion so both sources
+    agree. link_ok=False pretends the Pi has lost its serial link to the DLC32;
+    up=False makes it stop answering (Pi switched off)."""
+
+    LINES = 48
+
+    def __init__(self, dlc, camera_port=None):
+        self.dlc = dlc
+        self.camera_port = camera_port
+        self.link_ok = True
+        self.up = True
+        self.requests = 0
+        self.runner = None
+        self.port = None
+
+    async def start(self, host="127.0.0.1", port=0):
+        app = web.Application()
+        app.router.add_get("/api/status", self._status)
+        self.runner = web.AppRunner(app)
+        await self.runner.setup()
+        site = web.TCPSite(self.runner, host, port)
+        await site.start()
+        self.port = site._server.sockets[0].getsockname()[1]
+        return self
+
+    async def stop(self):
+        await self.runner.cleanup()
+
+    def status(self):
+        from .grbl_status import Status
+        st = Status()
+        st.parse("<Idle|MPos:0,0,0|WCO:%.3f,%.3f,%.3f>" % self.dlc.wco)
+        st.parse(self.dlc.report())
+        d = st.as_dict()
+        d.pop("sd")
+        t = (time.monotonic() - self.dlc.t0) % self.dlc.period
+        run_t = self.dlc.period * 0.85
+        job = None
+        if st.state == "Alarm":
+            d["alarm"] = {"code": None, "text": "Unlock or home"}
+        if self.dlc.scenario == "sd" and st.state != "Idle":
+            p = min(1.0, t / run_t)
+            job = {"source": "dlc32-sd", "state": "paused" if st.state == "Hold" else "running",
+                   "file": "demo-engrave.nc", "line": int(p * 300), "lines": None,
+                   "text": "G1 X%.3f Y%.3f F600" % tuple(d["wpos"][:2]), "pct": round(p * 100, 1),
+                   "elapsed": round(t, 1), "remaining": None, "errors": 0, "peer": None}
+        if self.dlc.scenario == "job":
+            p = min(1.0, t / run_t)
+            line = max(1, int(p * self.LINES))
+            job = {"source": "pi", "state": "done" if t > run_t else "paused" if st.state == "Hold" else "running",
+                   "file": "demo-engrave.nc", "line": line, "lines": self.LINES,
+                   "text": "G2 X18.000 Y28.000 I-6.000 J0 F600" if line % 2 else "G1 X%.3f Y%.3f F600" % tuple(d["wpos"][:2]),
+                   "pct": round(p * 100, 1), "elapsed": round(min(t, run_t), 1),
+                   "remaining": round(max(0.0, run_t - t), 1), "errors": 0, "peer": None}
+        d.update({"app": "cncui", "version": "0.2.0", "time": time.time(),
+                  "link": "online" if self.link_ok else "offline", "firmware": "Grbl 1.1.2022042101",
+                  "job": job,
+                  "camera": {"snapshot_port": self.camera_port, "snapshot_path": "/webcam/?action=snapshot&cam=cnc"}
+                  if self.camera_port else None})
+        return d
+
+    async def _status(self, request):
+        self.requests += 1
+        if not self.up:
+            await asyncio.sleep(5)   # like a host that doesn't answer
+            raise web.HTTPServiceUnavailable()
+        return web.json_response(self.status(), headers={"Cache-Control": "no-store"})
+
+
+# --------------------------------------------------------------------------------------
 # Moonraker
 # --------------------------------------------------------------------------------------
 THUMB_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300" viewBox="0 0 300 300">
@@ -283,10 +356,11 @@ async def start_demo(cfg, scenario="job"):
     from .config import Config  # noqa: F401  (cfg is a Config)
     dlc = await FakeDlc32(scenario=scenario).start()
     mr = await FakeMoonraker().start()
+    pi = await FakePi(dlc, camera_port=mr.port).start()
     cfg.machines = [
         {"kind": "cnc", "name": "3018 CNC", "host": "127.0.0.1", "port": dlc.port, "poll_ms": 250,
-         "webcam_url": f"http://127.0.0.1:{mr.port}/webcam/?action=snapshot&cam=cnc"},
+         "pi_url": f"http://127.0.0.1:{pi.port}"},
         {"kind": "printer", "name": "3D printer", "url": f"http://127.0.0.1:{mr.port}", "api_key": "",
          "webcam": True, "web_url": f"http://127.0.0.1:{mr.port}"},
     ]
-    return dlc, mr
+    return dlc, mr, pi

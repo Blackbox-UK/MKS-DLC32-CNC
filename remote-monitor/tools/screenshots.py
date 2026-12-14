@@ -14,19 +14,22 @@ from playwright.async_api import async_playwright  # noqa: E402
 
 from rmon import config  # noqa: E402
 from rmon.server import make_app  # noqa: E402
-from rmon.sim import FakeDlc32, FakeMoonraker  # noqa: E402
+from rmon.sim import FakeDlc32, FakeMoonraker, FakePi  # noqa: E402
 
 
-async def scene(name, pages, out, query="?view=all", dlc_scenario="job", dlc_at=0.3, mr_at=0.42, printer_down=False, cnc_down=False):
+async def scene(name, pages, out, query="?view=all", dlc_scenario="job", dlc_at=0.3, mr_at=0.42, printer_down=False, cnc_down=False, pi_down=False):
     dlc = await FakeDlc32(scenario=dlc_scenario, period=60).start()
     dlc.t0 -= dlc_at * 60
     mr = await FakeMoonraker(period=600).start()
     mr.t0 -= mr_at * 600
+    pi = await FakePi(dlc, camera_port=mr.port).start()
+    pi.up = not pi_down
     cfg = config.Config()
     cfg.title = "Workshop monitor"
     cfg.machines = [
         {"kind": "cnc", "name": "3018 CNC", "host": "127.0.0.1", "port": 1 if cnc_down else dlc.port, "poll_ms": 250,
-         "webcam_url": f"http://127.0.0.1:{mr.port}/webcam/?action=snapshot&cam=cnc"},
+         "pi_url": f"http://127.0.0.1:{pi.port}",
+         "webcam_url": f"http://127.0.0.1:{mr.port}/webcam/?action=snapshot&cam=cnc" if pi_down else ""},
         {"kind": "printer", "name": "3D printer", "url": f"http://127.0.0.1:{1 if printer_down else mr.port}",
          "api_key": "", "webcam": True, "web_url": f"http://127.0.0.1:{mr.port}"},
     ]
@@ -42,6 +45,7 @@ async def scene(name, pages, out, query="?view=all", dlc_scenario="job", dlc_at=
     await runner.cleanup()
     await dlc.stop()
     await mr.stop()
+    await pi.stop()
 
 
 async def main(out):
@@ -56,6 +60,7 @@ async def main(out):
         await scene("alarm-offline", [("04-desktop", desk)], out, dlc_scenario="alarm", printer_down=True)
         await scene("cnc-only", [("05-desktop", desk)], out, query="?view=cnc")
         await scene("printer-only", [("06-phone", phone)], out, query="?view=printer")
+        await scene("pi-off-fallback", [("07-desktop", desk)], out, query="?view=cnc", pi_down=True)
         await b.close()
 
 

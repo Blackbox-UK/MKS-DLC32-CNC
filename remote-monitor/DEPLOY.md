@@ -1,35 +1,32 @@
 # Setting up the remote monitor
 
-About 15 minutes. Nothing on the Pi controller or the DLC32 firmware changes.
+About 15 minutes. The DLC32 firmware doesn't change; the Pi controller needs the version with the
+status feed (step 2).
 
-## 1. Pick the machine it runs on
+## 1. The machine it runs on
 
-rmon is a small Python web server and needs a machine that is on whenever you want to watch.
-Good choices, best first:
+rmon runs on its own machine, separate from the CNC Pi and the printer's Klipper host: any
+always-on Linux box or Raspberry Pi (Raspberry Pi OS / Debian), or a Windows PC
+(`pip install aiohttp`, then `python -m rmon`). It is light: one Python process.
 
-1. **The printer's Klipper host** (the Pi or PC running Mainsail). It is on whenever the
-   printer is, Moonraker is local, and Mainsail's webcam is right there.
-2. **The CNC Pi**. It works, but it is a Pi 3B already drawing the touchscreen; rmon is light
-   (one Python process, a few % CPU), so this is fine if the Klipper host isn't an option.
-3. Any always-on Linux box, or a Windows PC (`pip install aiohttp`, then `python -m rmon`).
+rmon listens on port **8090**. The other ports involved: Pi controller status feed 8081,
+Pi camera 8080, Moonraker 7125.
 
-rmon listens on port **8090** (the Pi controller's camera uses 8080, Moonraker 7125).
+## 2. CNC: the Pi controller's status feed (and the DLC32 fallback)
 
-## 2. Put the DLC32 on your WiFi
-
-The DLC32's own WiFi must join your home network (it is separate from the Pi's network):
-
-1. On the Pi controller, open the **Network** tab, pick your WiFi, enter the password, Join.
-2. Note the DLC32's IP address shown there once it says Connected.
-3. In your router, give that address a fixed reservation (DHCP reservation) so it never changes.
-
-Check from any PC on the network: `telnet <DLC32 IP> 23`, then type `?` and Enter. You should
-see a line like `<Idle|MPos:...>`. Close telnet afterwards (the DLC32 only allows one telnet
-client, and rmon needs that slot).
+1. Update the Pi controller to a version with the status feed (`cncui/status.py`; on the
+   Pi: `git pull` in the pi-controller folder, then `sudo ./install/install.sh`). It answers
+   at `http://<CNC Pi IP>:8081/api/status`; open that in a browser to check.
+2. Give the CNC Pi a fixed address (DHCP reservation in your router).
+3. Optional fallback for when the Pi is off: put the DLC32 on your WiFi. On the Pi
+   controller's **Network** tab pick your WiFi, enter the password, Join, note the DLC32's IP
+   and reserve it in the router too. Check from a PC: `telnet <DLC32 IP> 23`, type `?` and
+   Enter, you should see `<Idle|MPos:...>`. Close telnet afterwards (the DLC32 only allows
+   one telnet client). Skip this step if you only want the Pi as the source.
 
 ## 3. Moonraker access
 
-If rmon runs on the Klipper host itself, or on a machine whose address Moonraker already
+If rmon's machine has an address Moonraker already
 trusts, nothing is needed. Moonraker's `trusted_clients` usually lists the whole home
 network (e.g. `192.168.0.0/16`). If rmon shows **"Moonraker refused the connection: 401"**:
 
@@ -59,18 +56,18 @@ git is missing.
 ```sh
 sudo nano /etc/rmon/rmon.ini
 ```
-* `[cnc] host`: the DLC32 address from step 2.
-* `[cnc] webcam_url`: optional. For the Pi controller's USB webcam:
-  `http://<CNC Pi IP>:8080/snapshot.jpg`. The Pi only switches its camera on while
-  someone is watching, and rmon only asks for pictures while the monitor page is open in a
-  browser tab you're looking at.
-* `[printer] url`: `http://<Klipper host IP>:7125` (or `http://localhost:7125` if rmon runs
-  on the Klipper host).
+* `[cnc] pi_url`: `http://<CNC Pi IP>:8081`.
+* `[cnc] host`: the DLC32 address from step 2 (fallback), or empty for no fallback.
+* `[cnc] webcam_url`: leave empty to use the Pi controller's USB webcam automatically. The
+  Pi only switches its camera on while someone is watching, and rmon only asks for pictures
+  while the monitor page is showing that machine in a browser tab you're looking at.
+* `[printer] url`: `http://<Klipper host IP>:7125`.
 * `[printer] webcam`: `yes` shows the first webcam from Mainsail's settings.
 * `[server] password`: optional; the browser then asks for it (any user name).
 
 Then `sudo systemctl restart rmon` and open **`http://<rmon machine IP>:8090`**. On a phone,
-"Add to Home Screen" gives it its own icon.
+"Add to Home Screen" gives it its own icon. The buttons at the top switch between Both, the
+CNC and the printer; `?view=cnc` or `?view=printer` on the address opens on one of them.
 
 ## 6. Day to day
 
@@ -84,7 +81,8 @@ cd ~/rmon-src && git pull && sudo systemctl restart rmon   # update
 
 | What you see | Cause / fix |
 |---|---|
-| CNC "Offline: Can't reach ..." | DLC32 not on WiFi, wrong IP, or machine off. Check step 2. |
+| CNC "Pi controller not answering: reading the DLC32 over WiFi" | Pi off, rebooting, wrong `pi_url`, or a Pi controller without the status feed. The readout still works, without file/progress. |
+| CNC "Offline: Pi controller: ...; DLC32: ..." | Neither source answers. Check step 2. |
 | CNC "dropped the connection before answering: another telnet client..." | Something else holds the DLC32's single telnet slot (a telnet window, a PC sender connected to the DLC32 directly, LightBurn...). Close it. |
 | CNC "No status for N s" | WiFi signal weak at the DLC32. |
 | Printer "Moonraker refused the connection: 401" | See step 3. |

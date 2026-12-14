@@ -11,6 +11,11 @@ password =
 
 [cnc]
 name = 3018 CNC
+# The Pi controller's read-only status feed: used first, gives file name, progress and line.
+# (Pi controller setting [status] port, default 8081.) Leave empty to use only the DLC32.
+pi_url = http://192.168.1.40:8081
+# Fallback while the Pi is off or can't reach the DLC32: the DLC32's own WiFi.
+# Leave empty to use only the Pi.
 # The DLC32's IP address on your WiFi (shown on the Pi controller's Network tab, or with $Net/Status).
 # Give the DLC32 a fixed address in your router so this doesn't change.
 host = 192.168.1.50
@@ -18,9 +23,8 @@ host = 192.168.1.50
 port = 23
 # How often to ask for status. Slower is gentler on the DLC32; 500 ms is plenty to watch.
 poll_ms = 500
-# Optional camera watching the machine: a URL that returns one picture per request.
-# The Pi controller's USB webcam: http://<Pi IP>:8080/snapshot.jpg (the Pi only runs the
-# camera while someone watches, so leave this empty if you'd rather it stayed off).
+# Camera: when empty, the Pi controller's USB webcam is used automatically if the Pi reports
+# one. Set a URL that returns one picture per request to use another camera.
 webcam_url =
 # webcam_rotation = 180
 

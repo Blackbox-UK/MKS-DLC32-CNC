@@ -12,11 +12,12 @@ from aiohttp import web  # noqa: E402
 from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 
 from rmon import config  # noqa: E402
+from rmon import cnc as cnc_mod  # noqa: E402
 from rmon.cnc import CncMonitor  # noqa: E402
 from rmon.grbl_status import Status  # noqa: E402
 from rmon.printer import PrinterMonitor  # noqa: E402
 from rmon.server import make_app  # noqa: E402
-from rmon.sim import FakeDlc32, FakeMoonraker  # noqa: E402
+from rmon.sim import FakeDlc32, FakeMoonraker, FakePi  # noqa: E402
 
 READ_ONLY = {"server.connection.identify", "server.info", "printer.objects.subscribe",
              "server.files.metadata", "server.webcams.list"}
@@ -128,6 +129,73 @@ class TestCnc(unittest.IsolatedAsyncioTestCase):
         finally:
             await m.stop()
             w.close()
+
+
+class TestPiFeed(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.saved = cnc_mod.PI_LOST_S, cnc_mod.PI_RETRY_S
+        cnc_mod.PI_LOST_S, cnc_mod.PI_RETRY_S = 1.0, 1.0
+        self.dlc = await FakeDlc32(scenario="job", period=60).start()
+        self.dlc.t0 -= 20
+        self.pi = await FakePi(self.dlc, camera_port=8080).start()
+        self.m = CncMonitor("CNC", "127.0.0.1", self.dlc.port, poll_ms=100, pi_url=f"http://127.0.0.1:{self.pi.port}")
+        self.m.start()
+
+    async def asyncTearDown(self):
+        await self.m.stop()
+        await self.pi.stop()
+        await self.dlc.stop()
+        cnc_mod.PI_LOST_S, cnc_mod.PI_RETRY_S = self.saved
+
+    async def test_pi_first_with_job_info_and_no_telnet(self):
+        m = self.m
+        await until(lambda: m.source == "pi")
+        await asyncio.sleep(0.5)
+        s = m.snapshot()
+        self.assertEqual(s["link"], "online")
+        self.assertEqual(s["state"], "Run")
+        self.assertEqual(s["job"]["file"], "demo-engrave.nc")
+        self.assertEqual(s["job"]["lines"], 48)
+        self.assertAlmostEqual(s["job"]["pct"], 20 / 51 * 100, delta=3)
+        self.assertAlmostEqual(s["wpos"][0], s["mpos"][0] + 150.0, places=2)
+        self.assertEqual(m.webcam["snapshot_url"], "http://127.0.0.1:8080/webcam/?action=snapshot&cam=cnc")
+        self.assertEqual(self.dlc.received, b"")       # DLC32 telnet slot left alone
+        self.assertEqual(m.link, "idle")
+
+    async def test_falls_back_to_dlc32_and_back(self):
+        m = self.m
+        await until(lambda: m.source == "pi")
+        self.pi.up = False
+        await until(lambda: m.source == "dlc32", timeout=8)
+        s = m.snapshot()
+        self.assertIn("not answering", s["note"])
+        self.assertIsNone(s["job"])
+        self.assertEqual(set(bytes(self.dlc.received)), {ord("?")})
+        self.pi.up = True
+        await until(lambda: m.source == "pi", timeout=8)
+        await until(lambda: self.dlc.clients == 0)   # telnet hung up to free the slot
+        n = len(self.dlc.received)
+        await asyncio.sleep(0.5)
+        self.assertEqual(len(self.dlc.received), n)
+
+    async def test_pi_without_dlc32_link(self):
+        m = self.m
+        self.pi.link_ok = False
+        await until(lambda: m.source == "dlc32")
+        self.assertIn("can't reach the DLC32", m.snapshot()["note"])
+
+    async def test_everything_down(self):
+        await self.dlc.stop()
+        self.pi.link_ok = False
+        m = CncMonitor("CNC", "127.0.0.1", 1, poll_ms=100, pi_url=f"http://127.0.0.1:{self.pi.port}")
+        m.start()
+        try:
+            await until(lambda: m.snapshot()["link"] == "offline")
+            err = m.snapshot()["error"]
+            self.assertIn("Pi controller has no link", err)
+            await until(lambda: "DLC32:" in m.snapshot()["error"])
+        finally:
+            await m.stop()
 
 
 class TestPrinter(unittest.IsolatedAsyncioTestCase):

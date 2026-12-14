@@ -33,11 +33,11 @@ const CNC_STATE = {Idle: "Idle", Run: "Running", Hold: "Paused", Jog: "Jogging",
 function cncBody(m, now) {
   const out = [];
   if (m.link !== "online") {
-    out.push(`<div class="banner ${m.link === "connecting" ? "info" : ""}">${m.link === "connecting" ? "Connecting to the DLC32&hellip;" : "Offline"}${m.error ? ": " + esc(m.error) : ""}</div>`);
+    out.push(`<div class="banner ${m.link === "connecting" ? "info" : ""}">${m.link === "connecting" ? "Connecting&hellip;" : "Offline"}${m.error ? ": " + esc(m.error) : ""}</div>`);
   } else if (m.age != null && m.age > 3) {
     out.push(`<div class="banner warn">No status for ${Math.round(m.age)} s</div>`);
   }
-  if (m.alarm) out.push(`<div class="banner">ALARM ${m.alarm.code}: ${esc(m.alarm.text)}</div>`);
+  if (m.alarm) out.push(`<div class="banner">ALARM${m.alarm.code != null ? " " + m.alarm.code : ""}: ${esc(m.alarm.text)}</div>`);
   else if (m.state === "Alarm") out.push(`<div class="banner">Alarm: unlock or home on the machine</div>`);
   if (m.state === "Door") out.push(`<div class="banner warn">Safety door open</div>`);
 
@@ -47,18 +47,29 @@ function cncBody(m, now) {
     </div>`).join("") + `</div>`);
 
   const busy = ["Run", "Hold", "Home"].includes(m.state);
-  if (m.job) {
-    const j = m.job;
+  if (m.note) out.push(`<div class="banner info">${esc(m.note)}</div>`);
+  const j = m.job;
+  if (j && !(j.state === "done" && !busy && j.source === "dlc32-sd")) {
+    const elapsed = j.elapsed ?? (m.busy_since ? now - m.busy_since : null);
+    const live = ["running", "paused", "stopping"].includes(j.state);
+    const name = j.source === "pc" ? `PC sender${j.peer ? " " + esc(j.peer) : ""}` : esc((j.file || "").replace(/^.*\//, "") || "Job");
+    const status = {done: "Finished", aborted: "Stopped", stopping: "Stopping", paused: "Paused"}[j.state] || "";
+    const from = {"dlc32-sd": "From the DLC32 SD card", pc: "Streamed by a PC through the Pi", pi: ""}[j.source] ?? "";
     out.push(`<div class="panel">
-      <div class="job-title"><span class="file">${esc(j.file.replace(/^.*\//, "") || "SD job")}</span><span>${fmt(j.pct, 1)}%</span></div>
-      <div class="progress ${m.state === "Hold" ? "paused" : ""}"><div style="width:${Math.min(100, j.pct || 0)}%"></div></div>
-      <div class="job-meta"><span>Elapsed <b>${fmtDur(m.busy_since ? now - m.busy_since : null)}</b></span><span>From the DLC32 SD card</span></div>
-      ${j.line != null ? `<div class="gline">Line ${j.line}: ${esc(j.text)}</div>` : ""}
+      <div class="job-title"><span class="file">${name}</span><span>${j.pct != null ? fmt(j.pct, 1) + "%" : ""}</span></div>
+      ${j.pct != null ? `<div class="progress ${j.state === "paused" ? "paused" : ""}"><div style="width:${Math.min(100, j.pct)}%"></div></div>` : ""}
+      <div class="job-meta">
+        ${status ? `<span><b>${status}</b></span>` : ""}
+        <span>Elapsed <b>${fmtDur(elapsed)}</b></span>
+        ${live && j.remaining != null ? `<span>Left <b>~${fmtDur(j.remaining)}</b></span><span>Done <b>${fmtClock(now + j.remaining)}</b></span>` : ""}
+        ${from ? `<span>${from}</span>` : ""}
+      </div>
+      ${j.line != null && live ? `<div class="gline">Line ${j.line}${j.lines ? "/" + j.lines : ""}: ${esc(j.text)}</div>` : ""}
     </div>`);
   } else if (busy) {
     out.push(`<div class="panel">
       <div class="job-title"><span class="file">${m.state === "Home" ? "Homing" : "Job running"}</span><span>${fmtDur(m.busy_since ? now - m.busy_since : null)}</span></div>
-      <div class="note">Streamed from the Pi controller. File name and progress will show once the Pi feed is added.</div>
+      ${m.source === "dlc32" ? `<div class="note">File name and progress come from the Pi controller, which isn't answering.</div>` : ""}
     </div>`);
   }
 
@@ -180,7 +191,8 @@ function render() {
     const online = m.link === "online" && (m.kind !== "printer" || m.klippy === "ready");
     c.el.classList.toggle("offline", m.link !== "online");
     c.el.querySelector(".name").textContent = m.name;
-    c.el.querySelector(".host").textContent = m.host;
+    c.el.querySelector(".host").textContent = m.kind === "cnc" && m.source
+      ? (m.source === "pi" ? "via Pi " : "via DLC32 WiFi ") + m.host : m.host;
     const pill = c.el.querySelector(".pill");
     let label, cls;
     if (m.link !== "online") { label = m.link === "connecting" ? "Connecting" : "Offline"; cls = m.link; }

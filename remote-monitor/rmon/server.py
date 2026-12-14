@@ -40,6 +40,7 @@ class Hub:
                 self.monitors.append(CncMonitor(m["name"], m["host"], m["port"], m["poll_ms"],
                                                 webcam_url=m.get("webcam_url", ""),
                                                 webcam_rotation=m.get("webcam_rotation", 0),
+                                                pi_url=m.get("pi_url", ""),
                                                 on_change=self.changed))
             else:
                 self.monitors.append(PrinterMonitor(m["name"], m["url"], m["api_key"], m["webcam"],
