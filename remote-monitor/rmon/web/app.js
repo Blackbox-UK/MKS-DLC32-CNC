@@ -1,0 +1,231 @@
+// Remote monitor page: view-only. Gets machine state pushed over /ws and draws one card per machine.
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const cards = new Map();   // machine id -> {el, dyn, cam}
+let last = null;           // last state message
+let skew = 0;              // server clock - browser clock, seconds
+
+function fmtDur(s) {
+  if (s == null || !isFinite(s) || s < 0) return "--";
+  s = Math.round(s);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
+}
+function fmtClock(epoch) {
+  const d = new Date(epoch * 1000);
+  return d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+}
+const fmt = (v, n = 3) => (v == null ? "--" : Number(v).toFixed(n));
+const pillClass = (s) => String(s || "unknown").toLowerCase().split(":")[0];
+
+// ---------------------------------------------------------------------------- CNC
+const CNC_STATE = {Idle: "Idle", Run: "Running", Hold: "Paused", Jog: "Jogging", Alarm: "Alarm",
+  Door: "Door open", Check: "Check mode", Home: "Homing", Sleep: "Sleep", Unknown: "Unknown"};
+
+function cncBody(m, now) {
+  const out = [];
+  if (m.link !== "online") {
+    out.push(`<div class="banner ${m.link === "connecting" ? "info" : ""}">${m.link === "connecting" ? "Connecting to the DLC32&hellip;" : "Offline"}${m.error ? ": " + esc(m.error) : ""}</div>`);
+  } else if (m.age != null && m.age > 3) {
+    out.push(`<div class="banner warn">No status for ${Math.round(m.age)} s</div>`);
+  }
+  if (m.alarm) out.push(`<div class="banner">ALARM ${m.alarm.code}: ${esc(m.alarm.text)}</div>`);
+  else if (m.state === "Alarm") out.push(`<div class="banner">Alarm: unlock or home on the machine</div>`);
+  if (m.state === "Door") out.push(`<div class="banner warn">Safety door open</div>`);
+
+  out.push(`<div class="dro">` + ["X", "Y", "Z"].map((a, i) => `
+    <div class="panel axis"><div class="letter">${a}</div>
+      <div class="vals"><div class="work">${fmt(m.wpos[i])}</div><div class="mach">Machine ${fmt(m.mpos[i])}</div></div>
+    </div>`).join("") + `</div>`);
+
+  const busy = ["Run", "Hold", "Home"].includes(m.state);
+  if (m.job) {
+    const j = m.job;
+    out.push(`<div class="panel">
+      <div class="job-title"><span class="file">${esc(j.file.replace(/^.*\//, "") || "SD job")}</span><span>${fmt(j.pct, 1)}%</span></div>
+      <div class="progress ${m.state === "Hold" ? "paused" : ""}"><div style="width:${Math.min(100, j.pct || 0)}%"></div></div>
+      <div class="job-meta"><span>Elapsed <b>${fmtDur(m.busy_since ? now - m.busy_since : null)}</b></span><span>From the DLC32 SD card</span></div>
+      ${j.line != null ? `<div class="gline">Line ${j.line}: ${esc(j.text)}</div>` : ""}
+    </div>`);
+  } else if (busy) {
+    out.push(`<div class="panel">
+      <div class="job-title"><span class="file">${m.state === "Home" ? "Homing" : "Job running"}</span><span>${fmtDur(m.busy_since ? now - m.busy_since : null)}</span></div>
+      <div class="note">Streamed from the Pi controller. File name and progress will show once the Pi feed is added.</div>
+    </div>`);
+  }
+
+  const ov = m.ov || [100, 100, 100];
+  out.push(`<div class="row">
+    <div class="panel stat"><div class="k">Feed</div><div class="v">${Math.round(m.feed)} <small>mm/min</small></div></div>
+    <div class="panel stat"><div class="k">Spindle</div><div class="v ${m.spindle_on ? "on" : ""}">${m.spindle_on ? Math.round(m.spindle) : "Off"} ${m.spindle_on ? "<small>rpm</small>" : ""}</div></div>
+    <div class="panel stat wide"><div class="k">Overrides F/R/S</div><div class="v">${ov[0]}<small>%</small> ${ov[1]}<small>%</small> ${ov[2]}<small>%</small></div></div>
+  </div>`);
+  const extras = [];
+  if (m.flood) extras.push("Coolant flood");
+  if (m.mist) extras.push("Coolant mist");
+  if (m.pins) extras.push("Inputs " + esc(m.pins));
+  if (m.message) extras.push("Message: " + esc(m.message));
+  if (extras.length) out.push(`<div class="panel note">${extras.join(" &middot; ")}</div>`);
+  return out.join("");
+}
+
+// ---------------------------------------------------------------------------- printer
+const PRINT_STATE = {standby: "Standby", printing: "Printing", paused: "Paused", complete: "Complete",
+  cancelled: "Cancelled", error: "Error"};
+
+function heater(label, h) {
+  if (!h) return "";
+  const hot = h.temp > 45;
+  return `<div class="panel stat heater ${hot ? "hot" : ""}"><div class="k">${label}</div>
+    <div class="temp">${fmt(h.temp, 1)}&deg;<small> / ${h.target > 0 ? fmt(h.target, 0) + "&deg;" : "off"}</small></div>
+    <div class="pbar"><div style="width:${Math.round(h.power * 100)}%"></div></div></div>`;
+}
+
+function printerBody(m, now) {
+  const out = [];
+  if (m.link !== "online") {
+    out.push(`<div class="banner ${m.link === "connecting" ? "info" : ""}">${m.link === "connecting" ? "Connecting to Moonraker&hellip;" : "Offline"}${m.error ? ": " + esc(m.error) : ""}</div>`);
+  } else if (m.klippy !== "ready") {
+    out.push(`<div class="banner ${m.klippy === "startup" ? "info" : ""}">Klipper ${esc(m.klippy)}${m.klippy_message ? ": " + esc(m.klippy_message) : ""}</div>`);
+  }
+  if (m.link !== "online" || m.klippy !== "ready") return out.join("");
+  if (m.state === "error" && m.message) out.push(`<div class="banner">${esc(m.message)}</div>`);
+
+  const active = ["printing", "paused"].includes(m.state);
+  if (m.file) {
+    const pct = (m.progress * 100);
+    const left = m.left_slicer ?? m.left_file;
+    out.push(`<div class="panel printjob ${m.thumbnail ? "" : "nothumb"}">
+      ${m.thumbnail ? `<div class="thumb" style="background-image:url('/thumb/${m.id}?f=${encodeURIComponent(m.file)}')"></div>` : ""}
+      <div>
+        <div class="job-title"><span class="file">${esc(m.file.replace(/^.*\//, ""))}</span><span>${fmt(pct, 1)}%</span></div>
+        <div class="progress ${m.state === "paused" ? "paused" : ""}"><div style="width:${Math.min(100, pct)}%"></div></div>
+        <div class="job-meta">
+          <span>Elapsed <b>${fmtDur(m.print_duration)}</b></span>
+          ${active ? `<span>Left <b>~${fmtDur(left)}</b></span>` : ""}
+          ${active && left != null ? `<span>Done <b>${fmtClock(now + left)}</b></span>` : ""}
+          ${m.layers ? `<span>Layer <b>${m.layer ?? "-"}/${m.layers}</b></span>` : ""}
+          <span>Filament <b>${(m.filament_used / 1000).toFixed(2)}${m.filament_total ? " / " + (m.filament_total / 1000).toFixed(2) : ""} m</b></span>
+        </div>
+        ${m.message && m.state !== "error" ? `<div class="gline">${esc(m.message)}</div>` : ""}
+      </div>
+    </div>`);
+  }
+  out.push(`<div class="row">${heater("Nozzle", m.extruder)}${heater("Bed", m.bed)}</div>`);
+  const p = m.position || [];
+  out.push(`<div class="row">
+    <div class="panel stat wide"><div class="k">Position X Y Z</div><div class="v">${fmt(p[0], 1)} ${fmt(p[1], 1)} ${fmt(p[2], 2)}</div></div>
+    <div class="panel stat"><div class="k">Speed / Flow</div><div class="v">${m.speed_factor != null ? Math.round(m.speed_factor * 100) : "--"} / ${m.extrude_factor != null ? Math.round(m.extrude_factor * 100) : "--"} <small>%</small></div></div>
+    <div class="panel stat"><div class="k">Fan</div><div class="v">${m.fan != null ? Math.round(m.fan * 100) + "<small> %</small>" : "--"}</div></div>
+  </div>`);
+  return out.join("");
+}
+
+// ---------------------------------------------------------------------------- cards
+function ensureCard(m) {
+  let c = cards.get(m.id);
+  if (c && c.kind === m.kind) return c;
+  const el = document.createElement("section");
+  el.className = "card";
+  el.innerHTML = `<div class="card-head"><div class="name"></div><span class="host"></span><span class="pill"></span><span class="dot"></span></div>
+    <div class="body"><div class="dyn"></div></div>`;
+  $("machines").appendChild(el);
+  c = {kind: m.kind, el, dyn: el.querySelector(".dyn"), cam: null};
+  cards.set(m.id, c);
+  return c;
+}
+
+function updateCam(c, m) {
+  if (!m.webcam || m.link !== "online") {
+    if (c.cam) { c.cam.wrap.remove(); c.cam = null; }
+    return;
+  }
+  if (!c.cam) {
+    const wrap = document.createElement("div");
+    wrap.className = "panel cam";
+    wrap.innerHTML = `<img alt="Camera"><span class="cam-label"></span>`;
+    c.el.querySelector(".body").appendChild(wrap);
+    const img = wrap.querySelector("img");
+    c.cam = {wrap, img, busy: false, ok: 0};
+    img.onload = () => { c.cam && (c.cam.busy = false, c.cam.ok = Date.now(), wrap.classList.remove("stale")); };
+    img.onerror = () => { c.cam && (c.cam.busy = false); };
+  }
+  const w = m.webcam;
+  const t = [];
+  if (w.rotation) t.push(`rotate(${w.rotation}deg)`);
+  if (w.flip_h) t.push("scaleX(-1)");
+  if (w.flip_v) t.push("scaleY(-1)");
+  c.cam.img.style.transform = t.join(" ");
+  c.cam.wrap.querySelector(".cam-label").textContent = w.name;
+  c.cam.id = m.id;
+}
+
+function render() {
+  if (!last) return;
+  const now = Date.now() / 1000 + skew;
+  document.title = last.title;
+  $("title").textContent = last.title;
+  const seen = new Set();
+  for (const m of last.machines) {
+    seen.add(m.id);
+    const c = ensureCard(m);
+    const online = m.link === "online" && (m.kind !== "printer" || m.klippy === "ready");
+    c.el.classList.toggle("offline", m.link !== "online");
+    c.el.querySelector(".name").textContent = m.name;
+    c.el.querySelector(".host").textContent = m.host;
+    const pill = c.el.querySelector(".pill");
+    let label, cls;
+    if (m.link !== "online") { label = m.link === "connecting" ? "Connecting" : "Offline"; cls = m.link; }
+    else if (m.kind === "cnc") { label = CNC_STATE[m.state] || m.state; cls = pillClass(m.state); }
+    else if (m.klippy !== "ready") { label = "Klipper " + m.klippy; cls = m.klippy === "startup" ? "connecting" : "error"; }
+    else { label = PRINT_STATE[m.state] || m.state; cls = pillClass(m.state); }
+    pill.textContent = label;
+    pill.className = "pill " + cls;
+    const dot = c.el.querySelector(".card-head .dot");
+    dot.className = "dot " + (online ? (m.kind === "cnc" && m.age > 3 ? "warn" : "ok") : m.link === "connecting" ? "warn" : "bad");
+    c.dyn.innerHTML = m.kind === "cnc" ? cncBody(m, now) : printerBody(m, now);
+    updateCam(c, m);
+  }
+  for (const [id, c] of cards) if (!seen.has(id)) { c.el.remove(); cards.delete(id); }
+}
+
+// camera snapshots: one request in flight per camera, about every 1.5 s
+setInterval(() => {
+  for (const c of cards.values()) {
+    const cam = c.cam;
+    if (!cam || cam.busy || document.hidden) continue;
+    cam.busy = true;
+    cam.img.src = `/cam/${cam.id}?t=${Date.now()}`;
+    if (cam.ok && Date.now() - cam.ok > 6000) cam.wrap.classList.add("stale");
+  }
+}, 1500);
+
+// clock + elapsed timers tick between pushes
+setInterval(() => {
+  $("clock").textContent = new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  render();
+}, 1000);
+
+// ---------------------------------------------------------------------------- websocket
+let ws = null, retry = 1000;
+function connect() {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  ws = new WebSocket(`${proto}//${location.host}/ws`);
+  ws.onopen = () => { retry = 1000; $("lost").hidden = true; $("link-dot").className = "dot ok"; };
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.type !== "state") return;
+    skew = msg.time - Date.now() / 1000;
+    last = msg;
+    render();
+  };
+  ws.onclose = () => {
+    $("lost").hidden = false;
+    $("link-dot").className = "dot bad";
+    setTimeout(connect, retry);
+    retry = Math.min(retry * 2, 15000);
+  };
+}
+connect();
