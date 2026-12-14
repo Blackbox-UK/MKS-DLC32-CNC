@@ -47,9 +47,9 @@ class DroScreen(Screen):
                         hint="The machine does not move. Sets where it is now.")
 
     # ---------------------------------------------------------------- status / job card
-    def draw_card(self, c, ui):
+    def draw_card(self, c, ui, r=None):
         g = self.grbl
-        r = pygame.Rect(M, CARD_Y, W - 2 * M, CARD_H)
+        r = r or pygame.Rect(M, CARD_Y, W - 2 * M, CARD_H)
         j = g.job
         x, w = r.x + 20, r.w - 40
         rm = g.remote

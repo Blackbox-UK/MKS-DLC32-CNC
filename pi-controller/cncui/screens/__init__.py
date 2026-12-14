@@ -1,4 +1,5 @@
-"""The seven tabs, as on the TFT43: DRO, Jog, Files, Tool, Code, Setup, Network."""
+"""The tabs: as on the TFT43 (DRO, Jog, Files, Tool, Code, Setup, Network), plus Camera when a
+USB webcam is set up."""
 from .. import gfx
 
 
@@ -51,5 +52,9 @@ def make_screens(app):
     from .setup import SetupScreen
     from .tool import ToolScreen
 
-    return [DroScreen(app), JogScreen(app), FilesScreen(app), ToolScreen(app), CodeScreen(app), SetupScreen(app),
-            NetworkScreen(app)]
+    screens = [DroScreen(app), JogScreen(app), FilesScreen(app), ToolScreen(app), CodeScreen(app)]
+    if getattr(app, "camera", None) is not None:
+        from .camera import CameraScreen
+
+        screens.append(CameraScreen(app))
+    return screens + [SetupScreen(app), NetworkScreen(app)]

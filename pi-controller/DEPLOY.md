@@ -257,6 +257,25 @@ One PC at a time. While the Pi itself runs a job, the PC's commands are refused,
 way round. Anyone on your network can drive the machine through the bridge; to turn it off set
 `enabled = no` under `[bridge]` in `~/.config/cncui/cncui.ini` and restart the app.
 
+### Webcam
+
+Plug a USB webcam (any UVC camera, e.g. Logitech C270 / C920) into the Pi and restart the app
+(`sudo systemctl restart cncui`) or reboot. A **Camera** tab appears between Code and Setup with
+the live picture, X/Y/Z and the job controls. Check the Pi has found the camera:
+```sh
+ls /dev/video*                          # the webcam is usually /dev/video0
+journalctl -u cncui -b | grep camera    # "camera: /dev/video0 (...) 640x480" once the tab is opened
+```
+To watch from a PC or phone, open **`http://<Pi IP>:8080`** in a browser (the address is on
+the Camera tab). `http://<Pi IP>:8080/stream` works in VLC or OBS, and
+`http://<Pi IP>:8080/snapshot.jpg` gives one picture. The camera only runs while the tab is open
+or someone is watching. Settings are under `[camera]` in the settings file (size, fps,
+`rotate = 180` for a camera mounted upside down, `stream_port = 0` to turn the stream off).
+Anyone on your network can watch the stream.
+
+The Pi 3B's USB is shared with the network, so keep to 640x480 at 15 fps. The Raspberry Pi
+camera module (ribbon cable) isn't supported, only USB webcams.
+
 ## 10. Day-to-day: updates, settings, backup
 
 **Logs** (live):

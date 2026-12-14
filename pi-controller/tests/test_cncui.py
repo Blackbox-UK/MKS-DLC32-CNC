@@ -264,6 +264,78 @@ class RotateTest(unittest.TestCase):
         self.assertEqual(app.touch.path, "/dev/input/event4")
 
 
+class FakeCam:
+    def __init__(self, dev, size):
+        self.size, self.n = size, 0
+
+    def get_size(self):
+        return self.size
+
+    def query_image(self):
+        return True
+
+    def get_image(self):
+        import pygame
+
+        self.n += 1
+        s = pygame.Surface(self.size)
+        s.fill((40, 90, 160))
+        s.fill((230, 200, 40), (self.n % 600, 200, 40, 40))
+        return s
+
+    def stop(self):
+        pass
+
+
+class CameraTest(unittest.TestCase):
+    def test_camera_tab_and_stream(self):
+        import socket
+        import urllib.request
+
+        from cncui import camera as C
+        from cncui.app import App, load_config
+
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        old = C._open_pygame_camera
+        C._open_pygame_camera = FakeCam
+        try:
+            cfg = load_config(None)
+            cfg.set("camera", "enabled", "yes")
+            cfg.set("camera", "device", "/dev/null")
+            cfg.set("camera", "stream_port", str(port))
+            app = App(cfg, link=SimLink(SimGrbl(start_in_alarm=False)), headless=True)
+            app.grbl.start()
+            try:
+                self.assertIn("camera", [s.name for s in app.screens])
+                app.show_name("camera")
+                self.assertTrue(wait(lambda: (app.screen.update(), app.camera.frame is not None)[1]))
+                app.draw()
+                self.assertEqual(app.canvas.get_at((360, 300))[:3], (40, 90, 160))
+                data = urllib.request.urlopen(f"http://127.0.0.1:{port}/snapshot.jpg", timeout=5).read()
+                self.assertEqual(data[:2], b"\xff\xd8")   # JPEG
+                r = urllib.request.urlopen(f"http://127.0.0.1:{port}/stream", timeout=5)
+                self.assertIn("multipart/x-mixed-replace", r.headers["Content-Type"])
+                self.assertTrue(r.read(20).startswith(b"--frame"))
+                r.close()
+                # nobody looking: the camera closes again
+                app.show_name("dro")
+                self.assertTrue(wait(lambda: app.camera.clients == 0 and app.camera.status == "off", 8))
+            finally:
+                app.grbl.shutdown()
+                app.camera.close()
+                app.camera_server.close()
+        finally:
+            C._open_pygame_camera = old
+
+    def test_no_camera_no_tab(self):
+        from cncui.app import App, load_config
+
+        app = App(load_config(None), link=SimLink(SimGrbl()), headless=True)
+        self.assertNotIn("camera", [s.name for s in app.screens])
+
+
 if __name__ == "__main__":
     unittest.main()
 

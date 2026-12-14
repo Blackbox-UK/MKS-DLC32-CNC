@@ -65,3 +65,16 @@ pin_button = 22
 # network can then control the machine: set enabled = no if that is not wanted.
 enabled = yes
 port = 23
+
+[camera]
+# USB webcam: Camera tab on the screen, and a stream at http://<Pi IP>:8080
+# auto = use one if it is plugged in when the app starts; yes = always show the tab; no = off
+enabled = auto
+# auto = the first USB webcam, or e.g. /dev/video0
+device = auto
+size = 640x480
+fps = 15
+# 180 = camera mounted upside down
+rotate = 0
+# port of the browser stream; 0 = no stream (Camera tab only). Anyone on your network can watch.
+stream_port = 8080

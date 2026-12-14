@@ -26,6 +26,7 @@ screen are tested against a built-in simulated controller (`tests/`, `tools/scre
 | Files | **Pi**: G-code in `~/gcode` and on USB sticks, streamed from the Pi (with preview, size, time estimate and live line tracking). **SD card**: files on the DLC32's card (`$SD/List`, `$SD/Run`). Run asks first |
 | Tool | spindle off / 25 / 50 / 75 / 100 % of `$30` / any rpm, flood and mist, feed / spindle / rapid overrides |
 | Code | console of what was sent and received, the job's current line, keyboard to send any command (with history), quick `$$ $# $G $I ?` |
+| Camera | (when a USB webcam is plugged in) live picture of the machine with X/Y/Z, the job card, pause / resume, stop and feed override under it. The same picture streams to a browser on a PC or phone at `http://<Pi IP>:8080` |
 | (all) | **Network bridge**: a G-code sender on a PC drives the DLC32 through the Pi over the network while the screen keeps the live readout (see below) |
 | Setup | link (direct UART, USB, WiFi, demo), probe settings (plate thickness, feed, distance, lift), brightness and auto-dim, reset controller, controller settings, restart app, shut down the Pi, about |
 | Network | the DLC32's WiFi: status, scan, join (password on the keyboard), hotspot, off. Same `$Net/...` commands as the TFT43 |
@@ -123,6 +124,8 @@ python3 tools/screenshots.py            # regenerate docs/screens
   (as on the TFT43). The line being cut is found by matching the reported position to the
   toolpath.
 - `cncui/bridge.py`: the network bridge (TCP server for a PC sender).
+- `cncui/camera.py`: USB webcam (pygame.camera, V4L2) and its MJPEG stream on port 8080. The
+  camera only runs while the Camera tab is open or a browser is watching.
 - `cncui/link.py`: GPIO UART / USB serial, WiFi telnet (port 23), or the simulator.
 - `cncui/gcode.py`: reads a file for streaming, the preview, the size and the time estimate.
 - `cncui/sim.py`: simulated Grbl_Esp32 (motion over time, jog, home, probe, SD jobs,

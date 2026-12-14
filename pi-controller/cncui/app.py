@@ -22,6 +22,8 @@ DEFAULTS = {
     "stream": {"rx_buffer": "127", "status_ms": "200"},
     "encoder": {"enabled": "no", "pin_a": "17", "pin_b": "27", "pin_button": "22"},
     "bridge": {"enabled": "yes", "port": "23"},
+    "camera": {"enabled": "auto", "device": "auto", "size": "640x480", "fps": "15", "rotate": "0",
+               "stream_port": "8080"},
 }
 
 
@@ -108,6 +110,10 @@ class App:
                            status_ms=cfg.getint("stream", "status_ms"))
         self.encoder = None
         self.bridge = None
+        self.camera = self.camera_server = None
+        from .camera import start_camera
+
+        self.camera, self.camera_server = start_camera(self)
         from .screens import make_screens
 
         self.screens = make_screens(self)
@@ -403,6 +409,7 @@ class App:
         clock = pygame.time.Clock()
         fps = self.cfg.getint("display", "fps")
         last_seq = -1
+        last_cam = -1
         last_draw = 0.0
         dirty = True
         try:
@@ -438,6 +445,9 @@ class App:
                         self.screen.encoder(steps, pressed)
                         dirty = True
                 self.screen.update()
+                if self.camera is not None and self.screen.name == "camera" and self.camera.seq != last_cam:
+                    last_cam = self.camera.seq
+                    dirty = True
                 now = time.monotonic()
                 if now - last_draw > 1.0:
                     dirty = True  # clocks, message timeouts
@@ -452,6 +462,10 @@ class App:
             self.ui.cancel()
             if self.bridge:
                 self.bridge.close()
+            if self.camera_server:
+                self.camera_server.close()
+            if self.camera:
+                self.camera.close()
             self.grbl.shutdown()
             if self.encoder:
                 self.encoder.close()

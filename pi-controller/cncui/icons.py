@@ -251,6 +251,13 @@ def i_target(s):  # go to zero
     circle(s, 12, 12, 1.4, fill=True)
 
 
+def i_camera(s):
+    rect(s, 2.5, 7, 21.5, 20, r=2.5)
+    poly(s, [(8, 7), (9.5, 4), (14.5, 4), (16, 7)])
+    circle(s, 12, 13.5, 4.2)
+    circle(s, 18.2, 9.6, 0.9, fill=True)
+
+
 ICONS = {
     "dro": i_dro, "move": i_move, "files": i_files, "spindle": i_spindle, "console": i_console,
     "settings": i_settings, "home": i_home, "unlock": i_unlock, "lock": i_lock, "hotspot": i_hotspot,
@@ -260,6 +267,7 @@ ICONS = {
     "down": lambda s: arrow(s, math.pi / 2), "left": lambda s: arrow(s, math.pi), "right": lambda s: arrow(s, 0),
     "sdcard": i_sdcard, "file": i_file, "folder_up": i_folder_up, "sun": i_sun, "check": i_check,
     "close": i_close, "usb": i_usb, "link": i_link, "target": i_target,
+    "camera": i_camera,
 }
 
 _cache = {}
