@@ -1,0 +1,41 @@
+# Remote monitor settings. Copy to ~/.config/rmon/rmon.ini (or /etc/rmon/rmon.ini) and edit.
+# Every section whose name starts with "cnc" or "printer" adds a machine, so a second
+# printer can go in [printer2], and so on. Add "enabled = no" to a section to leave it out.
+
+[server]
+# Open http://<this machine>:8090 in a browser on a PC or phone.
+port = 8090
+title = Workshop monitor
+# Optional: the browser asks for this (any user name). Leave empty on a trusted home network.
+password =
+
+[cnc]
+name = 3018 CNC
+# The Pi controller's read-only status feed: used first, gives file name, progress and line.
+# (Pi controller setting [status] port, default 8081.) Leave empty to use only the DLC32.
+pi_url = http://192.168.1.40:8081
+# Fallback while the Pi is off or can't reach the DLC32: the DLC32's own WiFi.
+# Leave empty to use only the Pi.
+# The DLC32's IP address on your WiFi (shown on the Pi controller's Network tab, or with $Net/Status).
+# Give the DLC32 a fixed address in your router so this doesn't change.
+host = 192.168.1.50
+# Grbl_Esp32 telnet port. The DLC32 allows ONE telnet client: this monitor takes it.
+port = 23
+# How often to ask for status. Slower is gentler on the DLC32; 500 ms is plenty to watch.
+poll_ms = 500
+# Camera: when empty, the Pi controller's USB webcam is used automatically if the Pi reports
+# one. Set a URL that returns one picture per request to use another camera.
+webcam_url =
+# webcam_rotation = 180
+
+[printer]
+name = 3D printer
+# Moonraker on the printer's Klipper host (Mainsail talks to the same address, port 7125).
+url = http://192.168.1.60:7125
+# Only needed if Moonraker doesn't trust this machine (see DEPLOY.md, "Moonraker access").
+api_key =
+# Show the printer's webcam as set up in Mainsail (Settings > Webcams). yes / no
+webcam = yes
+# Where relative webcam URLs point: the Mainsail web server. Defaults to port 80 on the
+# same host as url above; set it if Mainsail is on another port, e.g. http://192.168.1.60:81
+# web_url =
