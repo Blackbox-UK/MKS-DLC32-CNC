@@ -11,6 +11,10 @@ controller and the TFT43 screen.
 |---|---|---|
 | <img src="docs/screens/02-phone-job.png" width="200"> | <img src="docs/screens/03-desktop-sd-job.png" width="300"> | <img src="docs/screens/04-desktop-alarm-offline.png" width="300"> |
 
+The bar at the top switches between **Both** and either machine on its own; the choice is
+remembered in that browser. For a dedicated screen, open `http://<rmon>:8090/?view=cnc` or
+`?view=printer` to start on one machine.
+
 ## What it shows
 
 **CNC (MKS DLC32)**: state (Idle / Running / Paused / Alarm / Door...), X/Y/Z work and

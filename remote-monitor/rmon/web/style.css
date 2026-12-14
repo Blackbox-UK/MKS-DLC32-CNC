@@ -36,7 +36,18 @@ body {
   border-bottom: 1px solid rgb(20, 24, 32);
   box-shadow: 0 2px 6px rgba(0, 0, 0, .4);
 }
-.bar-title { font-size: 20px; }
+.bar-title { font-size: 20px; white-space: nowrap; }
+.bar { gap: 12px; }
+.views { display: flex; gap: 6px; flex: 1; justify-content: center; min-width: 0; }
+.views button {
+  font: inherit; color: var(--text); border: 0; cursor: pointer;
+  padding: 8px 16px; border-radius: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: linear-gradient(rgba(255,255,255,.18), rgba(255,255,255,0) 60%), var(--button);
+  box-shadow: inset 0 -2px 0 rgba(0,0,0,.25), 0 1px 3px rgba(0,0,0,.4);
+}
+.views button.active { background-color: var(--accent); }
+.views button .dot { width: 10px; height: 10px; margin-left: 8px; vertical-align: middle; }
+main.single { grid-template-columns: minmax(0, 1fr); max-width: 900px; }
 .bar-right { display: flex; align-items: center; gap: 12px; color: var(--dim); }
 .dot {
   width: 16px; height: 16px; border-radius: 50%; display: inline-block; flex: none;
@@ -167,7 +178,11 @@ main {
   .axis .work { font-size: 38px; }
   .stat .v { font-size: 19px; }
   .card-head .host { display: none; }
+  .bar { flex-wrap: wrap; }
+  .views { order: 3; flex-basis: 100%; justify-content: stretch; }
+  .views button { flex: 1; padding: 8px 6px; }
   .printjob .thumb { width: 72px; height: 72px; }
   .heater .temp { font-size: 24px; }
   .heater .temp small { font-size: 13px; }
 }
+.card[hidden] { display: none; }

@@ -6,6 +6,12 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<
 const cards = new Map();   // machine id -> {el, dyn, cam}
 let last = null;           // last state message
 let skew = 0;              // server clock - browser clock, seconds
+// Which machine(s) to show: "all" or a machine id. ?view=cnc / ?view=printer / ?view=<n> in the
+// URL picks one at start (for a dedicated screen); the choice is remembered in this browser.
+let view = (() => {
+  const q = new URLSearchParams(location.search).get("view");
+  return q ?? localStorage.getItem("rmon.view") ?? "all";
+})();
 
 function fmtDur(s) {
   if (s == null || !isFinite(s) || s < 0) return "--";
@@ -189,13 +195,51 @@ function render() {
     updateCam(c, m);
   }
   for (const [id, c] of cards) if (!seen.has(id)) { c.el.remove(); cards.delete(id); }
+  applyView();
+}
+
+function viewMatches(m) {
+  return view === "all" || String(m.id) === String(view) || m.kind === view;
+}
+
+function applyView() {
+  const ms = last.machines;
+  if (!ms.some(viewMatches)) view = "all";
+  const nav = $("views");
+  const opts = [{key: "all", label: "Both"}].concat(ms.map((m) => ({key: String(m.id), label: m.name, m})));
+  if (ms.length < 2) opts.length = 0;
+  if (ms.length > 2) opts[0].label = "All";
+  if (nav.childElementCount !== opts.length) {
+    nav.innerHTML = "";
+    for (const o of opts) {
+      const b = document.createElement("button");
+      b.dataset.key = o.key;
+      b.onclick = () => { view = o.key; localStorage.setItem("rmon.view", view); render(); };
+      nav.appendChild(b);
+    }
+  }
+  [...nav.children].forEach((b, i) => {
+    const o = opts[i];
+    const sel = o.key === "all" ? view === "all" : view !== "all" && ms.filter(viewMatches)[0]?.id === o.m.id;
+    b.classList.toggle("active", sel);
+    const dot = o.m ? cards.get(o.m.id)?.el.querySelector(".card-head .dot")?.className : "";
+    b.innerHTML = esc(o.label) + (dot ? `<span class="${dot}"></span>` : "");
+  });
+  let shown = 0;
+  for (const m of ms) {
+    const c = cards.get(m.id);
+    const on = view === "all" || ms.filter(viewMatches)[0]?.id === m.id;
+    c.el.hidden = !on;
+    if (on) shown++;
+  }
+  $("machines").classList.toggle("single", shown === 1);
 }
 
 // camera snapshots: one request in flight per camera, about every 1.5 s
 setInterval(() => {
   for (const c of cards.values()) {
     const cam = c.cam;
-    if (!cam || cam.busy || document.hidden) continue;
+    if (!cam || cam.busy || document.hidden || c.el.hidden) continue;
     cam.busy = true;
     cam.img.src = `/cam/${cam.id}?t=${Date.now()}`;
     if (cam.ok && Date.now() - cam.ok > 6000) cam.wrap.classList.add("stale");

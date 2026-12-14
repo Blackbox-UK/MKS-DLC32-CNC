@@ -17,7 +17,7 @@ from rmon.server import make_app  # noqa: E402
 from rmon.sim import FakeDlc32, FakeMoonraker  # noqa: E402
 
 
-async def scene(name, pages, out, dlc_scenario="job", dlc_at=0.3, mr_at=0.42, printer_down=False, cnc_down=False):
+async def scene(name, pages, out, query="?view=all", dlc_scenario="job", dlc_at=0.3, mr_at=0.42, printer_down=False, cnc_down=False):
     dlc = await FakeDlc32(scenario=dlc_scenario, period=60).start()
     dlc.t0 -= dlc_at * 60
     mr = await FakeMoonraker(period=600).start()
@@ -36,7 +36,7 @@ async def scene(name, pages, out, dlc_scenario="job", dlc_at=0.3, mr_at=0.42, pr
     await site.start()
     port = site._server.sockets[0].getsockname()[1]
     for fname, page in pages:
-        await page.goto(f"http://127.0.0.1:{port}/")
+        await page.goto(f"http://127.0.0.1:{port}/{query}")
         await page.wait_for_timeout(4500)
         await page.screenshot(path=os.path.join(out, f"{fname}-{name}.png"), full_page=True)
     await runner.cleanup()
@@ -54,6 +54,8 @@ async def main(out):
         await scene("job", both, out)
         await scene("sd-job", [("03-desktop", desk)], out, dlc_scenario="sd")
         await scene("alarm-offline", [("04-desktop", desk)], out, dlc_scenario="alarm", printer_down=True)
+        await scene("cnc-only", [("05-desktop", desk)], out, query="?view=cnc")
+        await scene("printer-only", [("06-phone", phone)], out, query="?view=printer")
         await b.close()
 
 
