@@ -210,6 +210,7 @@ class Grbl:
         self.sd_line_text = ""
         self.sd_started = None
         self.version = ""
+        self.alarm_code = None   # code of the last ALARM:n line
         self.settings = {}
         self.settings_seq = 0
         self.modal = ""
@@ -626,6 +627,7 @@ class Grbl:
             except ValueError:
                 code = 0
             self.state = ST_ALARM
+            self.alarm_code = code or None
             self.set_msg(f"Alarm {code}: {alarm_text(code)}", True)
             with self._lock:
                 self._cmdq.clear()  # anything queued behind a failed probe or homing must not run

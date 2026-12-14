@@ -78,3 +78,8 @@ fps = 15
 rotate = 0
 # port of the browser stream; 0 = no stream (Camera tab only). Anyone on your network can watch.
 stream_port = 8080
+
+[status]
+# read-only JSON status for the remote monitor: http://<Pi IP>:8081/api/status (0 = off).
+# Nothing can be sent to the controller through it.
+port = 8081

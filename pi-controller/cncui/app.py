@@ -24,6 +24,7 @@ DEFAULTS = {
     "bridge": {"enabled": "yes", "port": "23"},
     "camera": {"enabled": "auto", "device": "auto", "size": "640x480", "fps": "15", "rotate": "0",
                "stream_port": "8080"},
+    "status": {"port": "8081"},
 }
 
 
@@ -111,6 +112,7 @@ class App:
         self.encoder = None
         self.bridge = None
         self.camera = self.camera_server = None
+        self.status_server = None
         from .camera import start_camera
 
         self.camera, self.camera_server = start_camera(self)
@@ -402,6 +404,9 @@ class App:
         from .bridge import start_bridge
 
         self.bridge = start_bridge(self)
+        from .status import start_status
+
+        self.status_server = start_status(self)
         if self.cfg.getboolean("encoder", "enabled"):
             from .encoder import start_encoder
 
@@ -464,6 +469,8 @@ class App:
                 self.bridge.close()
             if self.camera_server:
                 self.camera_server.close()
+            if self.status_server:
+                self.status_server.close()
             if self.camera:
                 self.camera.close()
             self.grbl.shutdown()

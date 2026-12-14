@@ -336,6 +336,53 @@ class CameraTest(unittest.TestCase):
         self.assertNotIn("camera", [s.name for s in app.screens])
 
 
+class StatusFeedTest(unittest.TestCase):
+    def test_status_json_and_http(self):
+        import json
+        import socket
+        import urllib.error
+        import urllib.request
+
+        from cncui.app import App, load_config
+        from cncui.status import StatusServer, status
+
+        cfg = load_config(None)
+        cfg.set("files", "dir", os.path.join(HERE, "..", "samples"))
+        app = App(cfg, link=SimLink(SimGrbl(speed=2.0, start_in_alarm=False)), headless=True)
+        g = app.grbl
+        g.start()
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        srv = StatusServer(app, port)
+        try:
+            self.assertTrue(wait(lambda: g.connected and g.state_text == "Idle"))
+            d = status(app)
+            self.assertEqual((d["link"], d["state"], d["job"], d["alarm"], d["camera"]),
+                             ("online", "Idle", None, None, None))
+            job = gcode.load(os.path.join(HERE, "..", "samples", "demo-engrave.nc"))
+            g.start_job(job)
+            self.assertTrue(wait(lambda: g.job is not None and g.job.progress > 0.1, 20))
+            d = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=5).read())
+            j = d["job"]
+            self.assertEqual((j["source"], j["state"], j["file"]), ("pi", "running", "demo-engrave.nc"))
+            self.assertGreater(j["pct"], 0)
+            self.assertIsInstance(j["line"], int)
+            self.assertEqual(len(d["wpos"]), 3)
+            for k in ("version", "time", "firmware", "substate", "mpos", "feed", "spindle", "ov", "spindle_on",
+                      "spindle_ccw", "flood", "mist", "pins", "message"):
+                self.assertIn(k, d)
+            with self.assertRaises(urllib.error.HTTPError):
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/other", timeout=5)
+            req = urllib.request.Request(f"http://127.0.0.1:{port}/api/status", data=b"x", method="POST")
+            with self.assertRaises(urllib.error.HTTPError):
+                urllib.request.urlopen(req, timeout=5)
+            g.stop_job()
+        finally:
+            srv.close()
+            g.shutdown()
+
+
 if __name__ == "__main__":
     unittest.main()
 

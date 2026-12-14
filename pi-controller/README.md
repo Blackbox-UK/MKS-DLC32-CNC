@@ -124,6 +124,8 @@ python3 tools/screenshots.py            # regenerate docs/screens
   (as on the TFT43). The line being cut is found by matching the reported position to the
   toolpath.
 - `cncui/bridge.py`: the network bridge (TCP server for a PC sender).
+- `cncui/status.py`: read-only JSON status for the remote monitor,
+  `http://<Pi IP>:8081/api/status` (`[status] port`, 0 = off). GET only.
 - `cncui/camera.py`: USB webcam (pygame.camera, V4L2) and its MJPEG stream on port 8080. The
   camera only runs while the Camera tab is open or a browser is watching.
 - `cncui/link.py`: GPIO UART / USB serial, WiFi telnet (port 23), or the simulator.
