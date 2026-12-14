@@ -273,14 +273,14 @@ or someone is watching. Settings are under `[camera]` in the settings file (size
 `rotate = 180` for a camera mounted upside down, `stream_port = 0` to turn the stream off).
 Anyone on your network can watch the stream.
 
+The Pi 3B's USB is shared with the network, so keep to 640x480 at 15 fps. The Raspberry Pi
+camera module (ribbon cable) isn't supported, only USB webcams.
+
 ### Status feed for the remote monitor
 
 The Pi also serves its readout and job progress as JSON at
 `http://<Pi IP>:8081/api/status`, for the remote monitor. It is read-only (nothing can be sent
 to the machine through it). Turn it off with `port = 0` under `[status]`.
-
-The Pi 3B's USB is shared with the network, so keep to 640x480 at 15 fps. The Raspberry Pi
-camera module (ribbon cable) isn't supported, only USB webcams.
 
 ## 10. Day-to-day: updates, settings, backup
 
