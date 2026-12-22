@@ -19,6 +19,7 @@ class FakeDlc32:
     so tests can check the monitor only ever sends "?".
 
     scenario: "job" (cycles idle -> a Pi-streamed job -> idle), "idle", "alarm", "sd" (SD job)
+    estop: None, "active" (button in) or "released" (out, not yet reset), like our DLC32 build
     """
 
     def __init__(self, scenario="job", period=60.0):
@@ -30,6 +31,7 @@ class FakeDlc32:
         self.port = None
         self.clients = 0
         self.wco = (-150.0, -90.0, -5.0)
+        self.estop = None
         self._n = 0
 
     async def start(self, host="127.0.0.1", port=0):
@@ -69,7 +71,9 @@ class FakeDlc32:
         self._n += 1
         t = (time.monotonic() - self.t0) % self.period
         sc = self.scenario
-        if sc == "alarm":
+        if self.estop:
+            state, (x, y, z), fs = "Alarm", (22.5, 17.0, 2.0), "0,0"
+        elif sc == "alarm":
             state, (x, y, z), fs = "Alarm", (0.0, 0.0, 0.0), "0,0"
         elif sc == "idle" or (sc == "job" and t > self.period * 0.85):
             state, (x, y, z), fs = "Idle", (0.0, 0.0, 5.0), "0,0"
@@ -89,7 +93,9 @@ class FakeDlc32:
             fields.append("Ov:100,100,100")
             if state.startswith(("Run", "Hold")):
                 fields.append("A:S")
-        if sc == "sd" and state != "Idle":
+        if self.estop:
+            fields.append("ES:1" if self.estop == "active" else "ES:0")
+        if sc == "sd" and state not in ("Idle", "Alarm"):
             pct = (t / (self.period * 0.85)) * 100
             fields.append("SD:%.2f,/sd/demo-engrave.nc" % pct)
             fields.append("SDLn:%d:G1 X%.3f Y%.3f F600" % (int(pct * 3), x, y))
@@ -139,14 +145,16 @@ class FakePi:
         run_t = self.dlc.period * 0.85
         job = None
         if st.state == "Alarm":
-            d["alarm"] = {"code": None, "text": "Unlock or home"}
-        if self.dlc.scenario == "sd" and st.state != "Idle":
+            d["alarm"] = ({"code": 20, "text": "Emergency stop"} if self.dlc.estop
+                          else {"code": None, "text": "Unlock or home"})
+        d["estop"] = self.dlc.estop
+        if self.dlc.scenario == "sd" and st.state not in ("Idle", "Alarm"):
             p = min(1.0, t / run_t)
             job = {"source": "dlc32-sd", "state": "paused" if st.state == "Hold" else "running",
                    "file": "demo-engrave.nc", "line": int(p * 300), "lines": None,
                    "text": "G1 X%.3f Y%.3f F600" % tuple(d["wpos"][:2]), "pct": round(p * 100, 1),
                    "elapsed": round(t, 1), "remaining": None, "errors": 0, "peer": None}
-        if self.dlc.scenario == "job":
+        if self.dlc.scenario == "job" and not self.dlc.estop:
             p = min(1.0, t / run_t)
             line = max(1, int(p * self.LINES))
             job = {"source": "pi", "state": "done" if t > run_t else "paused" if st.state == "Hold" else "running",

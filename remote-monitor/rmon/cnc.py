@@ -24,7 +24,7 @@ STATUS_QUERY = b"?"
 PI_LOST_S = 3.0        # Pi silent this long -> use the DLC32 directly
 PI_RETRY_S = 5.0       # how often to look for the Pi again while it's gone
 STATE_KEYS = ("state", "substate", "wpos", "mpos", "feed", "spindle", "ov", "spindle_on", "spindle_ccw",
-              "flood", "mist", "pins", "alarm", "message")
+              "flood", "mist", "pins", "alarm", "message", "estop")
 
 
 class CncMonitor:

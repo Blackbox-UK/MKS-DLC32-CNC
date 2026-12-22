@@ -17,9 +17,10 @@ from rmon.server import make_app  # noqa: E402
 from rmon.sim import FakeDlc32, FakeMoonraker, FakePi  # noqa: E402
 
 
-async def scene(name, pages, out, query="?view=all", dlc_scenario="job", dlc_at=0.3, mr_at=0.42, printer_down=False, cnc_down=False, pi_down=False):
+async def scene(name, pages, out, query="?view=all", dlc_scenario="job", dlc_at=0.3, mr_at=0.42, printer_down=False, cnc_down=False, pi_down=False, estop=None):
     dlc = await FakeDlc32(scenario=dlc_scenario, period=60).start()
     dlc.t0 -= dlc_at * 60
+    dlc.estop = estop
     mr = await FakeMoonraker(period=600).start()
     mr.t0 -= mr_at * 600
     pi = await FakePi(dlc, camera_port=mr.port).start()
@@ -60,6 +61,8 @@ async def main(out):
         await scene("alarm-offline", [("04-desktop", desk)], out, dlc_scenario="alarm", printer_down=True)
         await scene("cnc-only", [("05-desktop", desk)], out, query="?view=cnc")
         await scene("printer-only", [("06-phone", phone)], out, query="?view=printer")
+        await scene("estop", [("08-desktop", desk)], out, estop="active")
+        await scene("estop-released", [("09-phone", phone)], out, query="?view=cnc", estop="released")
         await scene("pi-off-fallback", [("07-desktop", desk)], out, query="?view=cnc", pi_down=True)
         await b.close()
 

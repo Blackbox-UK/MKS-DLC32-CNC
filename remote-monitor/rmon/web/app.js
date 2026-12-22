@@ -37,8 +37,12 @@ function cncBody(m, now) {
   } else if (m.age != null && m.age > 3) {
     out.push(`<div class="banner warn">No status for ${Math.round(m.age)} s</div>`);
   }
-  if (m.alarm) out.push(`<div class="banner">ALARM${m.alarm.code != null ? " " + m.alarm.code : ""}: ${esc(m.alarm.text)}</div>`);
-  else if (m.state === "Alarm") out.push(`<div class="banner">Alarm: unlock or home on the machine</div>`);
+  const silent = m.estop && /answering|restart/i.test(m.message || "");
+  if (silent) out.push(`<div class="banner estop">CONTROLLER STOPPED<small>${esc(m.message)}. Check the DLC32's power and cable; home or zero again after a restart.</small></div>`);
+  else if (m.estop === "active") out.push(`<div class="banner estop">EMERGENCY STOP<small>Button pressed. Motors and spindle signal are off. The spindle supply is still live.</small></div>`);
+  else if (m.estop === "released") out.push(`<div class="banner estop released">EMERGENCY STOP<small>Button released. Still stopped until Reset on the Pi screen.</small></div>`);
+  else if (m.alarm) out.push(`<div class="banner">ALARM${m.alarm.code != null ? " " + m.alarm.code : ""}: ${esc(m.alarm.text)}</div>`);
+  else if (m.state === "Alarm" && !m.estop) out.push(`<div class="banner">Alarm: unlock or home on the machine</div>`);
   if (m.state === "Door") out.push(`<div class="banner warn">Safety door open</div>`);
 
   out.push(`<div class="dro">` + ["X", "Y", "Z"].map((a, i) => `
@@ -196,13 +200,14 @@ function render() {
     const pill = c.el.querySelector(".pill");
     let label, cls;
     if (m.link !== "online") { label = m.link === "connecting" ? "Connecting" : "Offline"; cls = m.link; }
+    else if (m.kind === "cnc" && m.estop) { label = "E-STOP"; cls = "alarm"; }
     else if (m.kind === "cnc") { label = CNC_STATE[m.state] || m.state; cls = pillClass(m.state); }
     else if (m.klippy !== "ready") { label = "Klipper " + m.klippy; cls = m.klippy === "startup" ? "connecting" : "error"; }
     else { label = PRINT_STATE[m.state] || m.state; cls = pillClass(m.state); }
     pill.textContent = label;
     pill.className = "pill " + cls;
     const dot = c.el.querySelector(".card-head .dot");
-    dot.className = "dot " + (online ? (m.kind === "cnc" && m.age > 3 ? "warn" : "ok") : m.link === "connecting" ? "warn" : "bad");
+    dot.className = "dot " + (m.estop ? "bad" : online ? (m.kind === "cnc" && m.age > 3 ? "warn" : "ok") : m.link === "connecting" ? "warn" : "bad");
     c.dyn.innerHTML = m.kind === "cnc" ? cncBody(m, now) : printerBody(m, now);
     updateCam(c, m);
   }

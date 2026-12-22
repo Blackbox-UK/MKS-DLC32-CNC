@@ -72,6 +72,17 @@ class TestStatusParser(unittest.TestCase):
         self.assertIsNone(s.alarm)
         self.assertIsNone(s.as_dict()["sd"])
 
+    def test_estop_field(self):
+        s = Status()
+        s.parse("<Alarm|MPos:0,0,0|FS:0,0|ES:1>")
+        self.assertEqual(s.as_dict()["estop"], "active")
+        s.parse("<Alarm|MPos:0,0,0|FS:0,0|ES:0>")
+        self.assertEqual(s.estop, "released")
+        self.assertTrue(s.other_line("ALARM:20"))
+        self.assertEqual(s.alarm["text"], "Emergency stop")
+        s.parse("<Idle|MPos:0,0,0|FS:0,0>")
+        self.assertIsNone(s.estop)
+
     def test_not_status(self):
         self.assertFalse(Status().parse("ok"))
 
@@ -177,6 +188,20 @@ class TestPiFeed(unittest.IsolatedAsyncioTestCase):
         n = len(self.dlc.received)
         await asyncio.sleep(0.5)
         self.assertEqual(len(self.dlc.received), n)
+
+    async def test_estop_from_both_sources(self):
+        m = self.m
+        self.dlc.estop = "active"
+        await until(lambda: m.source == "pi" and m.snapshot()["estop"] == "active")
+        self.assertEqual(m.snapshot()["state"], "Alarm")
+        self.assertIsNone(m.snapshot()["job"])
+        self.pi.up = False
+        await until(lambda: m.source == "dlc32", timeout=8)
+        await until(lambda: m.snapshot()["estop"] == "active")
+        self.dlc.estop = "released"
+        await until(lambda: m.snapshot()["estop"] == "released")
+        self.dlc.estop = None
+        await until(lambda: m.snapshot()["estop"] is None)
 
     async def test_pi_without_dlc32_link(self):
         m = self.m
