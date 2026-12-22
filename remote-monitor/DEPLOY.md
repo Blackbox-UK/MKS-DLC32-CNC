@@ -40,7 +40,7 @@ network (e.g. `192.168.0.0/16`). If rmon shows **"Moonraker refused the connecti
 On the chosen machine (Raspberry Pi OS / Debian):
 ```sh
 cd ~
-git clone --depth 1 --filter=blob:none --sparse -b claude/project-thread-19lmsl \
+git clone --depth 1 --filter=blob:none --sparse -b main \
     https://github.com/Blackbox-UK/MKS-DLC32-CNC.git rmon-src
 cd rmon-src
 git sparse-checkout set remote-monitor
@@ -48,7 +48,7 @@ cd remote-monitor
 python3 -m rmon --demo          # optional: check it runs; open http://<this machine>:8090, Ctrl+C to stop
 sudo ./install/install.sh
 ```
-(Once the pull request is merged, use `-b main` instead.) `sudo apt install -y git` first if
+`sudo apt install -y git` first if
 git is missing.
 
 ## 5. Settings
