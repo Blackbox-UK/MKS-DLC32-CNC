@@ -19,7 +19,7 @@ SSH in (`ssh cnc@cnc-pi.local`), then fetch just this script into the existing c
 
 ```sh
 cd ~/cnc
-git fetch --depth 1 origin claude/project-thread-raiegj
+git fetch --depth 1 origin main
 git checkout FETCH_HEAD -- pi-controller/tools/machine_test.py
 ```
 

@@ -127,14 +127,11 @@ repository also holds ~500 MB of Makerbase files, so fetch only that folder:
 sudo apt install -y git
 cd ~
 git clone --depth 1 --filter=blob:none --sparse \
-    -b claude/project-thread-rcdbuj https://github.com/Blackbox-UK/MKS-DLC32-CNC.git cnc
+    -b main https://github.com/Blackbox-UK/MKS-DLC32-CNC.git cnc
 cd cnc
 git sparse-checkout set pi-controller
 cd pi-controller
 ```
-
-> `-b claude/project-thread-rcdbuj` is the branch of pull request #3. Once that PR is merged,
-> use `-b main` instead.
 
 Run the installer:
 
@@ -298,7 +295,9 @@ sudo systemctl start cncui
 
 **Update to the latest software:**
 ```sh
-cd ~/cnc && git pull
+cd ~/cnc
+git remote set-branches origin main
+git fetch --depth 1 origin main && git checkout -B main FETCH_HEAD
 cd pi-controller && sudo ./install/install.sh
 sudo systemctl restart cncui
 ```

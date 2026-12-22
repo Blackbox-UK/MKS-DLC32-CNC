@@ -1,0 +1,33 @@
+# Versions
+
+`main` holds the current version of everything. Work happens on a branch, and gets into `main` through a
+pull request.
+
+| Part | Version number is in | Release tag | Where the machine shows it |
+|---|---|---|---|
+| DLC32 firmware | `DLC32_RELEASE` in `firmware-src/Firmware/Grbl_Esp32/src/Grbl.h` | `dlc32-vX.Y.Z` | `$I`, and Controller on the Pi's Setup page |
+| Pi controller | `pi-controller/cncui/__init__.py` | `pi-vX.Y.Z` | Screen on the Setup page |
+| Remote monitor | `remote-monitor/rmon/__init__.py` | `rmon-vX.Y.Z` | `python3 -m rmon --version` |
+| TFT43 firmware | `FW_VERSION` in `tft43-firmware/Makefile` | `tft43-vX.Y.Z` | Start-up screen |
+
+- Last number up for a fix, middle number up for a new feature, first number up when something else has to
+  change with it (wiring, settings, or the other part).
+- Change the number in the pull request that makes the change. Tag `main` once it has been tested on the machine.
+- Pushing a `dlc32-v` tag builds that firmware and publishes it as a GitHub release.
+
+## DLC32 firmware
+
+| Version | Commit | What changed |
+|---|---|---|
+| 1.1.0 | not tagged yet | Emergency stop. Needs the button wired: without it the controller starts stopped |
+| (1.0.0) | `bd4cb17` | Serial screen build: screen on IO25/IO33, network commands. Reports only `2022042101` |
+
+The first E-stop file handed out (`dlc32_estop_app_0x10000.bin`, commit `6d8cb72`) is 1.1.0 without the number:
+it also reports only `2022042101`.
+
+## Pi controller
+
+| Version | Commit | What changed |
+|---|---|---|
+| 0.3.0 | not tagged yet | Emergency stop page and reset, machine test script |
+| 0.1.0 | up to `6b2c23f` | Everything before that, including the webcam and the status feed |

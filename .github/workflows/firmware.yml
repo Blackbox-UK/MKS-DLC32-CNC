@@ -82,10 +82,26 @@ jobs:
           name: firmware-${{ env.PIO_ENV }}-${{ github.sha }}
           path: out/
 
+      # Tag dlc32-vX.Y.Z: publish that build as a release of its own, which later builds never replace.
+      - name: Publish the tagged release
+        if: startsWith(github.ref, 'refs/tags/dlc32-v') && matrix.env == 'mks_dlc32_v2_1_tft43'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER="${GITHUB_REF_NAME#dlc32-v}"
+          grep -q "#define DLC32_RELEASE \"$VER\"" firmware-src/Firmware/Grbl_Esp32/src/Grbl.h \
+            || { echo "Tag $GITHUB_REF_NAME doesn't match DLC32_RELEASE in Grbl.h"; exit 1; }
+          cp out/app.bin "dlc32_v${VER}_app_0x10000.bin"
+          cp out/full_flash_0x0.bin "dlc32_v${VER}_full_flash_0x0.bin"
+          sha256sum dlc32_v*.bin > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "DLC32 firmware v$VER" \
+            --notes "Serial screen build (mks_dlc32_v2_1_tft43) from ${GITHUB_SHA}. The app image at 0x10000 keeps the \$\$ settings; the full image at 0x0 wipes them." \
+            dlc32_v*.bin SHA256SUMS.txt
+
       # Draft release "DLC32 TFT43 build (latest)": a stable place to download the DLC32 image
       # for the TFT43 screen from (drafts are only visible to people with write access).
       - name: Attach to draft release
-        if: github.event_name != 'pull_request' && matrix.env == 'mks_dlc32_v2_1_tft43'
+        if: github.event_name != 'pull_request' && github.ref_type != 'tag' && matrix.env == 'mks_dlc32_v2_1_tft43'
         env:
           GH_TOKEN: ${{ github.token }}
           R: ${{ github.repository }}
