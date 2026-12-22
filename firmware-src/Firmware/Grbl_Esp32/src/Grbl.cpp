@@ -84,6 +84,7 @@ void grbl_init() {
     WebUI::bt_config.begin();
 #endif
     WebUI::inputBuffer.begin();
+    estop_init();
 }
 
 void phy_init_reinit(void) {

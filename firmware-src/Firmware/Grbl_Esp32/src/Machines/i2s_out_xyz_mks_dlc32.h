@@ -49,6 +49,11 @@
 #define SCREEN_UART_TX              GPIO_NUM_25
 #define SCREEN_UART_RX              GPIO_NUM_33
 #define SCREEN_UART_BAUD            115200
+
+// Emergency stop: normally closed contact between SCL and G on the I2C header J2 (see EStop.h).
+// IO4 was the flood coolant output, so M8 does nothing in this build. IO0 (SDA) can't be used:
+// held low at power-up it puts the ESP32 in download mode.
+#define ESTOP_PIN                   GPIO_NUM_4
 #endif
 
 #ifdef MKS_TS24
@@ -132,7 +137,9 @@
 #define IIC_SCL                     GPIO_NUM_4
 #define IIC_SDA                     GPIO_NUM_0
 
+#ifndef ESTOP_PIN
 #define COOLANT_FLOOD_PIN           IIC_SCL
+#endif
 
 //sd card spi
 #define GRBL_SPI_SCK 			    GPIO_NUM_14

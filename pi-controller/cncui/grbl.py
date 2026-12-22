@@ -36,6 +36,7 @@ ALARMS = {
     1: "Hard limit", 2: "Soft limit", 3: "Reset while moving", 4: "Probe fail: already touching",
     5: "Probe fail: no contact", 6: "Homing fail: reset", 7: "Homing fail: door open",
     8: "Homing fail: pull-off", 9: "Homing fail: no switch", 10: "Homing fail: dual axis",
+    20: "Emergency stop",
 }
 ERRORS = {
     1: "Expected command letter", 2: "Bad number format", 3: "Invalid $ statement", 4: "Negative value",
@@ -53,6 +54,7 @@ ERRORS = {
     70: "Bluetooth failed", 71: "WiFi failed", 80: "Number out of range", 81: "Invalid value",
     90: "Message failed", 100: "NVS write failed", 101: "NVS read failed", 110: "Authentication failed",
     120: "Another client is running a job", 130: "Jog cancelled",
+    140: "E-stop: release the button first",
 }
 
 
@@ -74,6 +76,16 @@ def _floats(s, n=3):
     while len(out) < n:
         out.append(0.0)
     return out
+
+
+# Lines only a controller sends. While the DLC32 is held in reset or has no power its TX pin floats,
+# so whatever else arrives then is noise and must not count as an answer.
+_REPLY = re.compile(r"<[A-Z][a-z]+[|:>]|ok$|error[: ]\s*\d|ALARM:\d|Grbl \d|\[[A-Z0-9]+:|\$[0-9A-Za-z/_]+=")
+
+ESTOP_RESET = "$EStop/Reset"  # our DLC32 build: refused (error 140) while the button is still in
+
+# commands a PC program may still send after an E-stop, before it is reset on the screen
+_READ_ONLY = ("$$", "$I", "$G", "$#", "$N", "$")
 
 
 class PiJob:
@@ -151,6 +163,7 @@ class Grbl:
     POLL_S = 0.2           # status report period while connected
     POLL_SLOW_S = 1.0      # while not answering
     LINK_TIMEOUT = 2.5     # no reply for this long = not connected
+    REBOOT_GAP = 1.0       # a start-up banner after this much silence = the controller restarted
     OK_TIMEOUT = 20.0      # give up waiting for "ok" to a UI command
     PLAN_SIZE = 16
 
@@ -171,6 +184,13 @@ class Grbl:
         self._stop_pending_at = None
         self._scan_n = []
         self._after_connect = False
+        # Emergency stop: None, "active", or "released" (button out, not reset on the screen yet).
+        # The DLC32 reports its E-stop input itself (estop_dlc). A controller that goes silent
+        # (no power, cable off, held in reset through J5) is treated as a stop too. Kept when
+        # the link reopens.
+        self.estop = None
+        self.estop_dlc = False       # reported by the DLC32, which then also holds the stop
+        self.estop_restarted = False  # the controller restarted: its position is lost
         self.reset_state()
 
         self.log = collections.deque(maxlen=400)
@@ -257,7 +277,7 @@ class Grbl:
 
     @property
     def can_move(self):
-        return self.connected and self.state in (ST_IDLE, ST_JOG) and not self.job_active
+        return self.connected and self.estop is None and self.state in (ST_IDLE, ST_JOG) and not self.job_active
 
     @property
     def spindle_max(self):
@@ -296,6 +316,10 @@ class Grbl:
             if not quiet:
                 self.set_msg("Not connected", True)
             return False
+        if self.estop is not None:
+            if not quiet:
+                self.set_msg("Reset the E-stop first", True)
+            return False
         if self.job is not None and self.job.active:
             if not quiet:
                 self.set_msg("Job running: wait or stop it first", True)
@@ -305,6 +329,67 @@ class Grbl:
                 return False
             self._cmdq.append(line)
         return True
+
+    # ---- emergency stop
+    def clear_estop(self):
+        """The Reset / OK button. Only possible once the E-stop is released again."""
+        if self.estop != "released":
+            return
+        if self.estop_dlc:
+            # the DLC32 holds the stop: ask it, and wait until its status says it is over
+            if not self.estop_resetting:
+                with self._lock:
+                    self._cmdq.append(ESTOP_RESET)
+        else:
+            self._estop_end()
+        self._changed()
+
+    @property
+    def estop_resetting(self):
+        return ESTOP_RESET in self._cmdq or any(ref == ESTOP_RESET for _, _, ref in list(self._inflight))
+
+    def _estop_begin(self, why, dlc=False):
+        if self.estop is None:
+            self.estop_restarted = False
+        if self.estop != "active":
+            self._log(LOG_ERR, why)
+        self.estop = "active"
+        self.estop_dlc = dlc
+        with self._lock:
+            self._cmdq.clear()  # nothing queued before the stop may run after it
+            self._remoteq.clear()
+            self._inflight.clear()
+        if not dlc:
+            self.last_status = ""   # no longer true: don't keep telling the PC "Run"
+        self._stop_pending_at = None
+        j = self.job
+        if j is not None and j.active:
+            j.state = PiJob.ABORTED
+            j.ended = time.monotonic()
+            j.error_msg = why
+        self._changed()
+
+    def _estop_release(self):
+        self.estop = "released"
+        self._log(LOG_INFO, "E-stop released" if self.estop_dlc else "Controller answering again")
+        self._changed()
+
+    def _estop_end(self):
+        self.estop = None
+        self.estop_dlc = self.estop_restarted = False
+        self._log(LOG_INFO, "E-stop reset")
+        self.set_msg("Stop cleared: check X, Y and Z")
+
+    def _estop_status(self, field):
+        """The |ES: field of a status report: "1" button in, "0" released but not reset, None no stop."""
+        if field is None:
+            if self.estop_dlc:
+                self._estop_end()
+            return
+        if not self.estop_dlc or (field == "1" and self.estop != "active"):
+            self._estop_begin("E-stop pressed", dlc=True)
+        if field != "1" and self.estop == "active":
+            self._estop_release()
 
     def realtime(self, byte):
         with self._lock:
@@ -330,6 +415,8 @@ class Grbl:
             return "error:9"
         if self.job is not None and self.job.active:
             return "error:8"  # the Pi is running a job itself
+        if self.estop is not None and line.strip() not in _READ_ONLY:
+            return "error:9"  # not until the E-stop is reset on the screen
         with self._lock:
             self._remoteq.append(line)
         return None
@@ -408,6 +495,8 @@ class Grbl:
                 self.link = self._new_link
                 self._new_link = None
                 self._link_lost("Link changed", quiet=True)
+                self.estop = None
+                self.estop_dlc = False
                 self._next_open = 0.0
             if not self.link.is_open:
                 now = time.monotonic()
@@ -489,13 +578,8 @@ class Grbl:
             self.connected = False
             self.state = ST_UNKNOWN
             self.state_text = "----"
-            with self._lock:
-                self._cmdq.clear()  # never replay stale commands (e.g. jogs) when it answers again
-                self._inflight.clear()
-            if self.job is not None and self.job.active:
-                self.job.state = PiJob.ABORTED
-                self.job.ended = now
-                self.job.error_msg = "Controller stopped answering"
+            # also drops queued commands: never replay stale ones (e.g. jogs) when it answers again
+            self._estop_begin("Controller stopped answering")
             self.set_msg("No reply from controller", True)
 
         # stop sequence: reset once at rest
@@ -594,10 +678,22 @@ class Grbl:
 
     # ------------------------------------------------------------------ parsing
     def handle_line(self, s):
-        self._last_rx = time.monotonic()
-        if not self.connected:
-            self.connected = True
-            self.set_msg("Connected")
+        if _REPLY.match(s):
+            now = time.monotonic()
+            silent = now - self._last_rx
+            self._last_rx = now
+            restarted = s.startswith("Grbl ") and silent > self.REBOOT_GAP
+            if not self.connected:
+                self.connected = True
+                self.set_msg("Connected")
+            elif restarted and self.estop is None:
+                self._estop_begin("Controller restarted")  # a press too short for the timeout
+            if self.estop is not None and restarted:
+                self.estop_restarted = True
+            if self.estop == "active" and not self.estop_dlc:
+                self._estop_release()
+        elif not self.connected:
+            return  # noise on the line
         if s.startswith("<"):
             self.last_status = s
             self._parse_status(s)
@@ -759,6 +855,7 @@ class Grbl:
         fields = body.split("|")
         self.state_text = fields[0]
         self.state = _STATES.get(fields[0].split(":")[0], ST_UNKNOWN)
+        estop = None
         have_m = have_w = have_sd = have_a = have_ln = have_pn = False
         mpos = wpos = None
         for f in fields[1:]:
@@ -791,6 +888,8 @@ class Grbl:
                 self.flood = "F" in a
                 self.mist = "M" in a
                 have_a = True
+            elif f.startswith("ES:"):
+                estop = f[3:]
             elif f.startswith("SDLn:"):
                 rest = f[5:]
                 num, _, text = rest.partition(":")
@@ -814,6 +913,7 @@ class Grbl:
         elif have_w:
             self.wpos = tuple(wpos[:3])
             self.mpos = tuple(wpos[i] + self.wco[i] for i in range(3))
+        self._estop_status(estop)
         if not have_pn:
             self.pins = ""
         if not have_a:
