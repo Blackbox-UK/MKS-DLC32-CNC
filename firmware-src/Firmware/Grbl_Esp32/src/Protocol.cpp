@@ -392,6 +392,13 @@ void protocol_exec_rt_system() {
             report_realtime_status(CLIENT_ALL);
             sys_rt_exec_state.bit.statusReport = false;
         }
+        // Nothing to cancel when idle. A jog cancel can arrive while the jog is already ending, or during a reset
+        // (the state still says Jog then). Acting on it here would suspend an idle machine for good: it reports
+        // Idle but ignores every command until the next reset.
+        if (rt_exec_state.bit.motionCancel && sys.state == State::Idle) {
+            sys_rt_exec_state.bit.motionCancel = false;
+            rt_exec_state.bit.motionCancel     = false;
+        }
         // NOTE: Once hold is initiated, the system immediately enters a suspend state to block all
         // main program processes until either reset or resumed. This ensures a hold completes safely.
         if (rt_exec_state.bit.motionCancel || rt_exec_state.bit.feedHold || rt_exec_state.bit.safetyDoor || rt_exec_state.bit.sleep) {
