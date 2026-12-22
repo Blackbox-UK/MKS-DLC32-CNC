@@ -88,6 +88,7 @@ def status(app):
         "pins": g.pins or "",
         "alarm": alarm,
         "message": g.msg or "",
+        "estop": g.estop,
         "job": job,
         "camera": camera,
     }

@@ -93,6 +93,9 @@ void settings_init() {
 // it early is probably prudent.
 Error jog_set(uint8_t* value, WebUI::AuthenticationLevel auth_level, WebUI::ESPResponseStream* out) {
     // Execute only if in IDLE or JOG states.
+    if (estop_latched()) {
+        return Error::EStop;
+    }
     if (sys.state != State::Idle && sys.state != State::Jog) {
         return Error::IdleError;
     }
@@ -205,6 +208,9 @@ Error toggle_check_mode(const char* value, WebUI::AuthenticationLevel auth_level
     return Error::Ok;
 }
 Error disable_alarm_lock(const char* value, WebUI::AuthenticationLevel auth_level, WebUI::ESPResponseStream* out) {
+    if (estop_latched()) {
+        return Error::EStop;  // also stops the $X that the main loop sends itself after every reset
+    }
     if (sys.state == State::Alarm) {
         // Block if safety door is ajar.
         if (system_check_safety_door_ajar()) {
@@ -216,6 +222,20 @@ Error disable_alarm_lock(const char* value, WebUI::AuthenticationLevel auth_leve
     }  // Otherwise, no effect.
     return Error::Ok;
 }
+Error reset_estop(const char* value, WebUI::AuthenticationLevel auth_level, WebUI::ESPResponseStream* out) {
+    if (!estop_latched()) {
+        return Error::Ok;
+    }
+    if (sys.state != State::Alarm) {
+        return Error::IdleError;  // the stop is still being carried out
+    }
+    if (!estop_reset()) {
+        return Error::EStop;  // button still in
+    }
+    sys.state = State::Idle;
+    grbl_msg_sendf(CLIENT_ALL, MsgLevel::Info, "E-stop reset. Check the position before moving");
+    return Error::Ok;
+}
 Error report_ngc(const char* value, WebUI::AuthenticationLevel auth_level, WebUI::ESPResponseStream* out) {
     report_ngc_parameters(out->client());
     return Error::Ok;
@@ -224,6 +244,9 @@ Error report_ngc(const char* value, WebUI::AuthenticationLevel auth_level, WebUI
 Error home(int cycle) {
     if (homing_enable->get() == false) {
         return Error::SettingDisabled;
+    }
+    if (estop_latched()) {
+        return Error::EStop;
     }
     if (system_check_safety_door_ajar()) {
         return Error::CheckDoor;  // Block if safety door is ajar.
@@ -320,6 +343,9 @@ Error showState(const char* value, WebUI::AuthenticationLevel auth_level, WebUI:
     return Error::Ok;
 }
 Error doJog(const char* value, WebUI::AuthenticationLevel auth_level, WebUI::ESPResponseStream* out) {
+    if (estop_latched()) {
+        return Error::EStop;
+    }
     // For jogging, you must give gc_execute_line() a line that
     // begins with $J=.  There are several ways we can get here,
     // including  $J, $J=xxx, [J]xxx.  For any form other than
@@ -566,6 +592,7 @@ void make_grbl_commands() {
     new GrblCommand("G", "GCode/Modes", report_gcode, anyState);
     new GrblCommand("C", "GCode/Check", toggle_check_mode, anyState);
     new GrblCommand("X", "Alarm/Disable", disable_alarm_lock, anyState);
+    new GrblCommand("ES", "EStop/Reset", reset_estop, anyState);
     new GrblCommand("NVX", "Settings/Erase", Setting::eraseNVS, idleOrAlarm, WA);
     new GrblCommand("V", "Settings/Stats", Setting::report_nvs_stats, idleOrAlarm);
     new GrblCommand("#", "GCode/Offsets", report_ngc, idleOrAlarm);

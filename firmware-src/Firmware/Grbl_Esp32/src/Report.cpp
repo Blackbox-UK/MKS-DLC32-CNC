@@ -784,6 +784,9 @@ void report_realtime_status(uint8_t client) {
 #    endif
     }
 #endif
+    if (estop_latched()) {
+        strcat(status, estop_pressed() ? "|ES:1" : "|ES:0");
+    }
 #ifdef REPORT_HEAP
     sprintf(temp, "|Heap:%d", esp.getHeapSize());
     strcat(status, temp);

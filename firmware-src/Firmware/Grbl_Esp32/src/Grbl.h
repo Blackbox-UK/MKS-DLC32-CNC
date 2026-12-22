@@ -66,6 +66,7 @@ const char* const GRBL_VERSION_BUILD = "2022042101";
 #include "WebUI/WebSettings.h"
 
 #include "UserOutput.h"
+#include "EStop.h"
 
 #include <Wire.h>
 

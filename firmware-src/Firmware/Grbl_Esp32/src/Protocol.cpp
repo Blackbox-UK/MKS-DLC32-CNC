@@ -88,6 +88,9 @@ Error execute_line(char* line, uint8_t client, WebUI::AuthenticationLevel auth_l
     if (line[0] == '$' || line[0] == '[') {
         return system_execute_line(line, client, auth_level);
     }
+    if (estop_latched()) {
+        return Error::EStop;
+    }
     // Everything else is gcode. Block if in alarm or jog mode.
     if (sys.state == State::Alarm || sys.state == State::Jog) {
         return Error::SystemGcLock;
@@ -123,6 +126,9 @@ void protocol_main_loop() {
         }
     }
 #endif
+    if (estop_latched()) {
+        sys.state = State::Alarm;
+    }
     // Check for and report alarm state after a reset, error, or an initial power up.
     // NOTE: Sleep mode disables the stepper drivers and position can't be guaranteed.
     // Re-initialize the sleep state as an ALARM mode to ensure user homes or acknowledges.

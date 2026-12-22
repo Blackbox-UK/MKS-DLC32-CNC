@@ -10,6 +10,7 @@ from . import __version__, gfx
 from . import grbl as G
 from .link import make_link
 from .preview import Preview
+from .estop import EstopOverlay
 from .ui import BAR_H, H, NAV_H, NAV_Y, UI, W, Confirm, Keyboard, NumPad
 
 DEFAULTS = {
@@ -94,6 +95,7 @@ class App:
         self.window_scale = window_scale
         self.running = True
         self.overlay = None
+        self.estop_overlay = EstopOverlay(self)
         self.ui = UI(self)
         self.preview = Preview()
         self.backlight = Backlight()
@@ -271,19 +273,24 @@ class App:
     # ---------------------------------------------------------------- drawing
     def draw(self):
         c = self.canvas
+        if self.estop_overlay.update():
+            self.close_overlay()  # e.g. a "Run?" question from before the stop
+            self.last_touch = time.monotonic()
+            self.wake()
         c.fill(gfx.BG)
         self.ui.begin()
         self.screen.draw(c, self.ui)
         self._draw_bar(c)
         self._draw_nav(c)
         self.ui.draw_buttons(c)
-        if self.overlay is not None:
+        overlay = self.estop_overlay if self.estop_overlay.visible else self.overlay
+        if overlay is not None:
             if self._dim_layer is None:
                 self._dim_layer = pygame.Surface((W, H), pygame.SRCALPHA)
                 self._dim_layer.fill((0, 0, 0, 170))
             c.blit(self._dim_layer, (0, 0))
             self.ui.begin()
-            self.overlay.draw(self, c, self.ui)
+            overlay.draw(self, c, self.ui)
             self.ui.draw_buttons(c)
 
     _dim_layer = None
@@ -391,7 +398,7 @@ class App:
         mins = self.cfg.getfloat("display", "dim_minutes")
         if mins <= 0 or self.dimmed:
             return
-        busy = self.grbl.job_active or self.grbl.state in (G.ST_ALARM, G.ST_HOLD, G.ST_DOOR)
+        busy = self.grbl.job_active or self.grbl.estop is not None or self.grbl.state in (G.ST_ALARM, G.ST_HOLD, G.ST_DOOR)
         if busy:
             self.last_touch = time.monotonic()
             return

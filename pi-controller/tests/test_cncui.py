@@ -383,10 +383,6 @@ class StatusFeedTest(unittest.TestCase):
             g.shutdown()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class BridgeTest(unittest.TestCase):
     """A PC sender connected over TCP streams a file through the Pi."""
 
@@ -524,3 +520,146 @@ class FbdevTest(unittest.TestCase):
         self.assertEqual([o[0] for o in out], ["down", "move", "up"])
         self.assertAlmostEqual(out[0][1], 360 / 719)
         self.assertAlmostEqual(out[1][1], 400 / 719)
+
+
+class EstopTest(unittest.TestCase):
+    """The DLC32's own E-stop input, and a controller that goes silent and restarts at position 0."""
+
+    def setUp(self):
+        self.sim = SimGrbl(speed=1.0, start_in_alarm=False)
+        self.g = G.Grbl(SimLink(self.sim))
+        self.g.LINK_TIMEOUT = 0.8
+        self.g.REBOOT_GAP = 0.4
+        self.g.start()
+        self.assertTrue(wait(lambda: self.g.can_move and self.g.settings and self.g.queue_idle()))
+
+    def tearDown(self):
+        self.g.shutdown()
+
+    def run_job(self):
+        self.g.start_job(gcode.load(os.path.join(HERE, "..", "samples", "demo-engrave.nc")))
+        self.assertTrue(wait(lambda: self.g.state == G.ST_RUN))
+
+    def test_controller_lost_during_job(self):
+        g = self.g
+        self.run_job()
+        self.sim.controller_off()
+        self.assertTrue(wait(lambda: g.estop == "active", 3))
+        self.assertEqual(g.job.state, G.PiJob.ABORTED)
+        n = len(self.sim.received)
+        self.sim.controller_on()
+        self.assertTrue(wait(lambda: g.estop == "released" and g.state == G.ST_IDLE, 3))
+        self.assertTrue(g.estop_restarted)
+        # nothing moves until the message is cleared
+        self.assertFalse(g.can_move)
+        self.assertFalse(g.send("$J=G91 G21 X1 F100"))
+        self.assertEqual(g.remote_line("G0 X1"), "error:9")
+        self.assertIsNone(g.remote_line("$$"))
+        self.assertTrue(wait(lambda: g.queue_idle() and not g._remoteq))
+        self.assertTrue(all(x in ("$I", "$$", "$G") for x in self.sim.received[n:]), self.sim.received[n:])
+        g.clear_estop()
+        self.assertTrue(g.can_move)
+
+    def test_short_press(self):
+        g = self.g
+        self.sim.controller_off()
+        time.sleep(0.55)  # shorter than the link timeout
+        self.sim.controller_on()
+        self.assertTrue(wait(lambda: g.estop == "released", 3))
+        self.assertTrue(g.estop_restarted)
+
+    def test_soft_reset_is_not_an_estop(self):
+        self.g.realtime(G.RT_RESET)
+        self.assertTrue(wait(lambda: any("[reset]" in t for _, t in self.g.log)))
+        time.sleep(1.0)
+        self.assertIsNone(self.g.estop)
+
+    def test_noise_while_in_reset(self):
+        g = self.g
+        self.sim.controller_off()
+        end = time.time() + 1.5
+        while time.time() < end:
+            self.sim.out.append("\x00\ufffd~x")
+            time.sleep(0.05)
+        self.assertEqual(g.estop, "active")
+        self.assertFalse(g.connected)
+
+    def test_queued_pc_lines_are_dropped(self):
+        g = self.g
+        self.sim.controller_off()
+        for _ in range(40):
+            g.remote_line("G1 X50 F300")
+        self.assertTrue(wait(lambda: g.estop == "active", 3))
+        self.sim.controller_on()
+        self.assertTrue(wait(lambda: g.estop == "released", 3))
+        time.sleep(0.4)
+        self.assertNotIn("G1 X50 F300", self.sim.received)
+
+    def test_dlc32_estop(self):
+        """Pressed, released, reset: the DLC32 holds the stop until the screen resets it."""
+        g = self.g
+        self.run_job()
+        self.sim.press_estop()
+        self.assertTrue(wait(lambda: g.estop == "active", 0.7))  # reported, not guessed from silence
+        self.assertTrue(g.estop_dlc and g.connected)
+        self.assertEqual(g.job.state, G.PiJob.ABORTED)
+        g.clear_estop()  # the button is still in: nothing is sent
+        time.sleep(0.3)
+        self.assertNotIn(G.ESTOP_RESET, self.sim.received)
+        self.sim.release_estop()
+        self.assertTrue(wait(lambda: g.estop == "released", 1))
+        time.sleep(1.0)
+        self.assertEqual((g.estop, g.can_move), ("released", False))  # stays stopped by itself
+        self.assertFalse(g.send("$X"))
+        self.assertEqual(g.remote_line("G0 X1"), "error:9")
+        g.clear_estop()
+        self.assertTrue(wait(lambda: g.estop is None and g.can_move, 2))
+        self.assertFalse(g.estop_dlc)
+        self.assertFalse(self.sim.moves)
+
+    def test_dlc32_estop_pressed_again_before_reset(self):
+        g = self.g
+        self.sim.press_estop()
+        self.sim.release_estop()
+        self.assertTrue(wait(lambda: g.estop == "released", 1))
+        self.sim.press_estop()
+        g.clear_estop()
+        self.assertTrue(wait(lambda: g.estop == "active", 1))
+        time.sleep(0.4)
+        self.assertEqual(g.estop, "active")
+        self.assertEqual(self.sim.es, "1")
+
+    def test_controller_restarts_with_the_button_in(self):
+        g = self.g
+        self.sim.controller_off()
+        self.assertTrue(wait(lambda: g.estop == "active" and not g.estop_dlc, 3))
+        self.sim.controller_on()
+        self.sim.press_estop()
+        self.assertTrue(wait(lambda: g.estop == "active" and g.estop_dlc, 2))
+        self.assertTrue(g.estop_restarted)  # the page must still say that the position is lost
+        self.sim.release_estop()
+        self.assertTrue(wait(lambda: g.estop == "released", 1))
+        self.assertTrue(g.estop_restarted)
+
+    def test_screen(self):
+        from cncui.app import App, load_config
+
+        app = App(load_config(None), link=SimLink(SimGrbl(start_in_alarm=False)), headless=True)
+        g = app.grbl
+        app.confirm("Run?", "x", "Run", (0, 0, 0), lambda: self.fail("ran"))
+        for dlc, state, key, enabled in ((False, "active", "estop_hide", True), (True, "active", "estop_reset", False),
+                                         (True, "released", "estop_reset", True), (False, "released", "estop_ok", True)):
+            g.estop, g.estop_dlc = state, dlc
+            app.draw()
+            self.assertIsNone(app.overlay)
+            self.assertEqual([(b.key, b.enabled) for b in app.ui.buttons], [(key, enabled)])
+        b = app.ui.buttons[0]
+        app.ui.touch_down(*b.rect.center)
+        app.ui.touch_up(*b.rect.center)
+        app.draw()
+        self.assertIsNone(g.estop)
+        self.assertIn("nav_dro", [b.key for b in app.ui.buttons])
+
+
+if __name__ == "__main__":
+    unittest.main()

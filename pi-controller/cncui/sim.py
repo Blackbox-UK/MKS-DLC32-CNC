@@ -78,6 +78,8 @@ class SimGrbl:
                                              "G1 Y20", "G1 X0", "G1 Y0", "G0 Z3"]}
         self.net = {"mode": "STA", "state": "connected", "signal": 72, "ip": "192.168.1.57", "ssid": "HomeNet"}
         self.ssid = "HomeNet"
+        self.off = False
+        self.es = None  # E-stop: None, "1" button in, "0" released but not reset
         self.surface_mz = -38.0  # probe plate top, machine Z
         self._reset_machine(cold=True)
 
@@ -110,6 +112,36 @@ class SimGrbl:
     def _wpos(self):
         return [self.mpos[i] - self.wco[i] for i in range(3)]
 
+    def press_estop(self):
+        """The E-stop's NC contact opens: our DLC32 build stops, latches and reports |ES:1."""
+        with self.lock:
+            self.es = "1"
+            self._reset_machine()
+            self.state = "Alarm"
+            self.rx.clear()
+            self.out.extend(["ALARM:20", "", BANNER])
+
+    def release_estop(self):
+        with self.lock:
+            self.es = "0"
+
+    def controller_off(self):
+        """No power, or held in reset through J5: no motion, no spindle, no answers."""
+        with self.lock:
+            self.off = True
+            self.out.clear()
+            self.rx.clear()
+
+    def controller_on(self):
+        """The ESP32 starts again: it thinks the machine is at 0, but the work offsets are kept."""
+        with self.lock:
+            self._reset_machine()
+            self.es = None
+            self.mpos = [0.0, 0.0, 0.0]
+            self.interp.pos = self._wpos()
+            self.off = False
+            self.boot()
+
     def boot(self):
         with self.lock:
             self._reset_machine(cold=False)
@@ -122,6 +154,8 @@ class SimGrbl:
     # ---------------------------------------------------------------- link side
     def receive(self, data):
         with self.lock:
+            if self.off:
+                return
             for b in data:
                 if b == 0x3F:  # ?
                     self._status()
@@ -184,7 +218,8 @@ class SimGrbl:
         end = time.monotonic() + timeout
         while True:
             with self.lock:
-                self._update()
+                if not self.off:
+                    self._update()
                 if self.out:
                     return self.out.popleft()
             if time.monotonic() >= end:
@@ -214,6 +249,8 @@ class SimGrbl:
             if self.sd["idx"] > 0:
                 n = self.sd["idx"]
                 parts.append(f"SDLn:{n}:{self.sd['lines'][n - 1][:32]}")
+        if self.es is not None:
+            parts.append("ES:" + self.es)
         self.out.append("<" + "|".join(parts) + ">")
 
     # ---------------------------------------------------------------- commands
@@ -239,6 +276,18 @@ class SimGrbl:
         u = line.upper()
         if not u:
             self._ok()
+            return
+        if u == "$ESTOP/RESET":
+            if self.es == "1":
+                self._err(140)
+                return
+            if self.es == "0":
+                self.es = None
+                self.state = "Idle"
+            self._ok()
+            return
+        if self.es is not None and (not u.startswith("$") or u.startswith(("$J", "$H", "$X"))):
+            self._err(140)
             return
         if u.startswith("$"):
             self._dollar(line)
