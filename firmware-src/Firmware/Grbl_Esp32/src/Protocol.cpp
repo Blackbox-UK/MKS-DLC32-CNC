@@ -350,6 +350,8 @@ void protocol_exec_rt_system() {
             // report_feedback_message(Message::CriticalEvent);
 
             // if(ui_move_ctrl.limit_dis_delay_count == 2) {
+#ifndef MKS_SERIAL_SCREEN
+            // Not with a serial screen: LVGL isn't started then, and drawing would hang this task for good.
             if(alarm == ExecAlarm::HardLimit) {
                 if(mks_ui_page.mks_ui_page != MKS_UI_TEST) {
                     draw_global_popup("Hard limit!");
@@ -360,6 +362,7 @@ void protocol_exec_rt_system() {
                     draw_global_popup("Soft limit!");
                 }
             }
+#endif
             
                 // ui_move_ctrl.limit_dis_delay_count = 0;
             // }

@@ -19,6 +19,7 @@ pull request.
 
 | Version | Commit | What changed |
 |---|---|---|
+| 1.1.1 | not tagged yet | Hard and soft limit alarms no longer lock the controller up until it is power-cycled |
 | 1.1.0 | not tagged yet | Emergency stop. Needs the button wired: without it the controller starts stopped |
 | (1.0.0) | `bd4cb17` | Serial screen build: screen on IO25/IO33, network commands. Reports only `2022042101` |
 

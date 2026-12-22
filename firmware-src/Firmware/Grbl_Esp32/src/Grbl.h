@@ -24,7 +24,7 @@
 const char* const GRBL_VERSION       = "1.1";
 // const char* const GRBL_VERSION       = "1.3a";
 // Our own release number (tag dlc32-vX.Y.Z, see VERSIONS.md), shown after Makerbase's build number.
-#define DLC32_RELEASE "1.1.0"
+#define DLC32_RELEASE "1.1.1"
 const char* const GRBL_VERSION_BUILD = "2022042101-v" DLC32_RELEASE;
 
 //#include <sdkconfig.h>
