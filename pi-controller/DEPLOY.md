@@ -303,7 +303,7 @@ sudo systemctl restart cncui
 ```
 The installer keeps your settings file and G-code.
 
-**Settings file:** `~/.config/cncui/cncui.ini` (link, jog steps and speeds, probe, dimming,
+**Settings file:** `~/.config/cncui/cncui.ini` (link, jog steps and speeds, probe, screen saver,
 encoder, bridge). The touchscreen's Setup tab changes some of these itself. All options with
 explanations: [install/cncui.ini.example](install/cncui.ini.example).
 

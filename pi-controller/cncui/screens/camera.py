@@ -28,7 +28,7 @@ class CameraScreen(Screen):
         self._scaled = (None, -1, None)   # (surface, seq, size)
 
     def update(self):
-        if self.app.screen is self and not self.app.dimmed:
+        if self.app.screen is self and self.app.idle is None:
             self.cam.want(1.0)
 
     def draw(self, c, ui):

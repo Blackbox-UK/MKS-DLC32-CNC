@@ -10,13 +10,14 @@ from . import __version__, gfx
 from . import grbl as G
 from .link import make_link
 from .preview import Preview
+from .saver import Saver
 from .estop import EstopOverlay
 from .ui import BAR_H, H, NAV_H, NAV_Y, UI, W, Confirm, Keyboard, NumPad
 
 DEFAULTS = {
     "link": {"type": "serial", "port": "/dev/serial0", "baud": "115200", "host": "", "telnet_port": "23"},
-    "display": {"rotate": "0", "touch_rotate": "", "fullscreen": "yes", "dim_minutes": "10", "dim_level": "15",
-                "fps": "20", "brightness": "100"},
+    "display": {"rotate": "0", "touch_rotate": "", "fullscreen": "yes", "saver_minutes": "10",
+                "blank_minutes": "30", "fps": "20", "brightness": "100"},
     "jog": {"steps": "0.1, 1, 10, 50", "feeds": "300, 1000, 2500", "z_feed_max": "600"},
     "probe": {"thickness": "0.0", "feed": "80", "distance": "50", "retract": "5"},
     "files": {"dir": "~/gcode", "usb": "/media"},
@@ -50,6 +51,9 @@ def save_config(cfg):
         pass
 
 
+SAVER_BRIGHTNESS = 40  # %, or the set brightness if that is lower
+
+
 class Backlight:
     """Touch Display 2 backlight through /sys/class/backlight (needs write access, see install.sh)."""
 
@@ -77,9 +81,18 @@ class Backlight:
         if not self.path:
             return False
         pct = max(5, min(100, pct))
+        return self._write(max(1, round(self.max * pct / 100)))
+
+    def off(self):
+        """Only the light. Blanking the panel itself would also cut the touch chip's power."""
+        return self._write(0)
+
+    def _write(self, value):
+        if not self.path:
+            return False
         try:
             with open(self.path, "w") as f:
-                f.write(str(max(1, round(self.max * pct / 100))))
+                f.write(str(value))
             return True
         except OSError:
             return False
@@ -100,10 +113,12 @@ class App:
         self.preview = Preview()
         self.backlight = Backlight()
         # start at the saved brightness: the backlight may have been left dimmed (or off) by a
-        # previous run that was killed while dimmed
+        # previous run that was killed while idle
         self.bright = max(10, min(100, cfg.getint("display", "brightness", fallback=100)))
         self.backlight.set_pct(self.bright)
-        self.dimmed = False
+        self.saver = Saver()
+        self.idle = None            # None (in use), "saver" or "blank"
+        self._watch = None
         self.last_touch = time.monotonic()
         self.loaded = None          # gcode.Job loaded from the Pi's files
         self.loading = None         # path being parsed in the background
@@ -275,8 +290,6 @@ class App:
         c = self.canvas
         if self.estop_overlay.update():
             self.close_overlay()  # e.g. a "Run?" question from before the stop
-            self.last_touch = time.monotonic()
-            self.wake()
         c.fill(gfx.BG)
         self.ui.begin()
         self.screen.draw(c, self.ui)
@@ -372,12 +385,12 @@ class App:
     _ignore_until_up = False
 
     def _touch(self, t, x, y):
-        self.last_touch = time.monotonic()
-        if self.dimmed:
+        if self.idle:
             # first touch only wakes the screen
             self.wake()
             self._ignore_until_up = True
             return
+        self.last_touch = time.monotonic()
         if self._ignore_until_up:
             if t == pygame.FINGERUP:
                 self._ignore_until_up = False
@@ -390,21 +403,39 @@ class App:
             self.ui.touch_up(x, y)
 
     def wake(self):
-        if self.dimmed:
-            self.dimmed = False
+        """Someone or something needs the screen: show it, and start the idle time again."""
+        self.last_touch = time.monotonic()
+        if self.idle:
+            self.idle = None
+            self.saver.stop()
             self.backlight.set_pct(self.bright)
 
-    def _check_dim(self):
-        mins = self.cfg.getfloat("display", "dim_minutes")
-        if mins <= 0 or self.dimmed:
+    def _check_idle(self):
+        """Screen saver, then a blank screen, when nobody uses it and nothing is running."""
+        g = self.grbl
+        stopped = g.estop is not None or (g.connected and g.state == G.ST_ALARM)
+        running = not stopped and (g.job_active or g.spindle_on or g.state in (G.ST_JOG, G.ST_HOME, G.ST_DOOR) or
+                                   (g.remote is not None and g.remote.streaming))
+        # a stop, an alarm, or the controller coming or going: always show it
+        watch = (g.connected, g.estop, stopped)
+        if running or watch != self._watch:
+            self._watch = watch
+            self.wake()
             return
-        busy = self.grbl.job_active or self.grbl.estop is not None or self.grbl.state in (G.ST_ALARM, G.ST_HOLD, G.ST_DOOR)
-        if busy:
-            self.last_touch = time.monotonic()
-            return
-        if time.monotonic() - self.last_touch > mins * 60:
-            if self.backlight.set_pct(self.cfg.getint("display", "dim_level")):
-                self.dimmed = True
+        saver, blank = (self.cfg.getfloat("display", k) * 60 for k in ("saver_minutes", "blank_minutes"))
+        t = time.monotonic() - self.last_touch
+        if 0 < blank < t:
+            if self.idle != "blank":
+                self.idle = "blank"
+                self.saver.stop()
+                self.canvas.fill((0, 0, 0))
+                self.present()
+                self.backlight.off()
+        elif 0 < saver < t and not stopped:  # a stop or alarm stays readable until the screen goes blank
+            if self.idle != "saver":
+                self.idle = "saver"
+                self.saver.start()
+                self.backlight.set_pct(min(self.bright, SAVER_BRIGHTNESS))
 
     def run(self):
         self.grbl.start()
@@ -452,9 +483,9 @@ class App:
                 if self.encoder is not None:
                     steps, pressed = self.encoder.poll()
                     if steps or pressed:
-                        self.last_touch = time.monotonic()
+                        if self.idle is None:  # like a touch, the first turn only wakes the screen
+                            self.screen.encoder(steps, pressed)
                         self.wake()
-                        self.screen.encoder(steps, pressed)
                         dirty = True
                 self.screen.update()
                 if self.camera is not None and self.screen.name == "camera" and self.camera.seq != last_cam:
@@ -463,12 +494,18 @@ class App:
                 now = time.monotonic()
                 if now - last_draw > 1.0:
                     dirty = True  # clocks, message timeouts
-                if dirty:
+                was_idle = self.idle
+                self._check_idle()
+                if was_idle and not self.idle:
+                    dirty = True
+                if self.idle == "saver":
+                    self.saver.draw(self.canvas, now)
+                    self.present()
+                elif self.idle is None and dirty:
                     self.draw()
                     self.present()
                     last_draw = now
                     dirty = False
-                self._check_dim()
                 clock.tick(fps)
         finally:
             self.ui.cancel()

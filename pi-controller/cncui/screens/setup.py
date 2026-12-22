@@ -99,15 +99,15 @@ class SetupScreen(Screen):
         app.cfg.set("display", "brightness", str(app.bright))
         save_config(app.cfg)
 
-    def set_dim(self):
+    def set_idle(self, key, title):
         cfg = self.app.cfg
 
         def done(v):
-            cfg.set("display", "dim_minutes", f"{max(0, v):g}")
+            cfg.set("display", key, f"{max(0, v):g}")
             save_config(cfg)
 
-        self.app.numpad("Dim the screen after (minutes)", cfg.get("display", "dim_minutes"), done,
-                        hint="0 = never. Never dims while a job runs.", allow_negative=False)
+        self.app.numpad(title, cfg.get("display", key), done,
+                        hint="0 = never. Never while something is running.", allow_negative=False)
 
     def quit(self, action):
         self.app.exit_action = action
@@ -154,16 +154,19 @@ class SetupScreen(Screen):
         # display
         r3 = pygame.Rect(M, r2.bottom + GAP, W - 2 * M, BH + 60)
         self.card(c, r3, "Screen")
-        bw = (r3.w - 32 - 3 * GAP) // 4
+        bw = (r3.w - 32 - 4 * GAP) // 5
         y = r3.y + 48
         ui.add("br_minus", (r3.x + 16, y, bw, BH), "", "sun", sub="", repeat=True, icon_size=30,
                on_click=lambda: self.set_bright(-10))
         gfx.text(c, f"{app.bright}%", 30, gfx.TEXT, r3.x + 16 + bw + GAP, y, w=bw, h=BH, align="center")
         ui.add("br_plus", (r3.x + 16 + 2 * (bw + GAP), y, bw, BH), "", "sun", repeat=True, icon_size=48,
                on_click=lambda: self.set_bright(10))
-        dm = cfg.getfloat("display", "dim_minutes")
-        ui.add("dim", (r3.x + 16 + 3 * (bw + GAP), y, bw, BH), "Dim", sub=f"{dm:g} min" if dm else "never",
-               size=26, on_click=self.set_dim)
+        for i, (key, lab, title) in enumerate((
+                ("saver_minutes", "Saver", "Screen saver after (minutes)"),
+                ("blank_minutes", "Off", "Screen off after (minutes)"))):
+            mins = cfg.getfloat("display", key)
+            ui.add(key, (r3.x + 16 + (3 + i) * (bw + GAP), y, bw, BH), lab, sub=f"{mins:g} min" if mins else "never",
+                   size=26, on_click=lambda key=key, title=title: self.set_idle(key, title))
 
         # system
         r4 = pygame.Rect(M, r3.bottom + GAP, W - 2 * M, 1156 - r3.bottom - GAP)

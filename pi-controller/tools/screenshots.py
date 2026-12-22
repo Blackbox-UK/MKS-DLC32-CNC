@@ -11,6 +11,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 os.environ["SDL_VIDEODRIVER"] = "dummy"
 
+import pygame  # noqa: E402
+
 from cncui import gcode  # noqa: E402
 from cncui.app import App, load_config  # noqa: E402
 from cncui.link import SimLink  # noqa: E402
@@ -163,6 +165,12 @@ def main():
     sim.controller_on()
     wait(app, lambda: g.estop == "released" and g.connected)
     shot("23-controller-back")
+    # the screen saver, part way through a pattern
+    app.saver.start()
+    for i in range(400):
+        app.saver.draw(app.canvas, i * 0.05)
+    pygame.image.save(app.canvas, os.path.join(out, "24-screen-saver.png"))
+    shots.append("24-screen-saver.png")
     g.shutdown()
     print("\n".join(shots))
 

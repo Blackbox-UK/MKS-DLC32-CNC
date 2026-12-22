@@ -29,7 +29,7 @@ screen are tested against a built-in simulated controller (`tests/`, `tools/scre
 | Camera | (when a USB webcam is plugged in) live picture of the machine with X/Y/Z, the job card, pause / resume, stop and feed override under it. The same picture streams to a browser on a PC or phone at `http://<Pi IP>:8080` |
 | (all) | **Emergency stop**: a full-screen page while the DLC32 is stopped by its E-stop button, with a Reset button that works once the button is released. Also comes up when the controller stops answering. Wiring, flashing and test: [docs/ESTOP.md](docs/ESTOP.md) |
 | (all) | **Network bridge**: a G-code sender on a PC drives the DLC32 through the Pi over the network while the screen keeps the live readout (see below) |
-| Setup | link (direct UART, USB, WiFi, demo), probe settings (plate thickness, feed, distance, lift), brightness and auto-dim, reset controller, controller settings, restart app, shut down the Pi, about |
+| Setup | link (direct UART, USB, WiFi, demo), probe settings (plate thickness, feed, distance, lift), brightness, screen saver and screen-off times, reset controller, controller settings, restart app, shut down the Pi, about |
 | Network | the DLC32's WiFi: status, scan, join (password on the keyboard), hotspot, off. Same `$Net/...` commands as the TFT43 |
 
 More screens in [docs/screens](docs/screens).
