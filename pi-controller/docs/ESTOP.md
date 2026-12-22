@@ -12,9 +12,9 @@ input (V2.1_003 schematic, sheet 2):
 
 Joining the two pins holds the processor in reset. So:
 
-- **The button needs a contact that closes when pressed (NO).** With an NC contact the DLC32 is
-  dead until you press the button.
-- **It is not fail-safe.** A broken or unplugged J5 wire looks exactly like "not pressed".
+- **An NC button can't go straight on J5.** The DLC32 would be dead until you press the button.
+- An NO button straight on J5 works, but a broken wire looks exactly like "not pressed".
+- **An NC button with a relay** (next section) works and is fail-safe. This is the way to wire it.
 
 | When pressed | Why |
 |---|---|
@@ -26,12 +26,36 @@ Joining the two pins holds the processor in reset. So:
 When released, the DLC32 restarts and calls the place it is standing machine position 0. The work zero
 is wrong until you home or zero again.
 
-## Recommended: also cut the spindle power
+## Wiring: NC button and a relay
 
-J5 depends on the converter doing the right thing. For a stop that doesn't, use a second **NC**
-contact on the button to cut the supply of the spindle (and motors), directly if the contact is
-rated for it, otherwise through a contactor. The spindle supply's ON/OFF terminals (bridged now)
-may do for this: check in its manual what they switch, and measure their voltage, first.
+The button keeps a relay pulled in. Pressing it, or a broken button wire, or a lost supply, drops the relay
+out, and the relay's own contacts do the stopping. No firmware change.
+
+**Relay:** 2 or more changeover poles (a 4-pole plug-in relay with a socket is handy), a DC coil of the same
+voltage as the machine supply (12 or 24 V), and gold-plated contacts, because J5 carries only a tiny
+current. **Button:** latching, one NC contact.
+
+```
+ J13 +12/24V ----[ E-stop NC ]----+----( relay coil )----+---- J13 -
+                                  |                      |
+                                  +----|<|---------------+   diode, e.g. 1N4007,
+                                    band on the + side       if the relay has none
+
+ pole 1:  COM -- J5 pin 1 (G)     NC -- J5 pin 2 (S)     closes when the relay drops: DLC32 in reset
+ pole 2:  COM, NO -- in place of the bridge on the spindle supply's ON/OFF terminals
+ pole 3:  COM -- Pi GND (pin 20)  NO -- Pi GPIO23 (pin 16)     optional, see below
+```
+
+"NC" and "NO" at the relay mean with the coil **off**. J13 is the +12/24V- output at the top edge (J6
+at the left edge is the same supply). Check + and - with a meter.
+
+**Pole 2 cuts the spindle.** J5 alone only takes its speed signal to 0. First check in the
+spindle supply's manual that opening ON/OFF switches the output off, and measure the voltage across the
+terminals: it must be within the relay's contact rating. If ON/OFF isn't suitable, have pole 2
+switch a contactor in the spindle supply's input. Keep any mains wiring away from the J5 and Pi wires.
+
+**Flashing the DLC32 over USB with the machine supply off:** the relay is out, so the board stays in reset.
+Unplug J5 while you flash, and plug it back in afterwards.
 
 Don't use the DLC32's J3 (SWITCH) for this as it is: on the schematic it is in parallel with
 fuse F1, so opening it cuts nothing while the fuse is fitted.
@@ -52,7 +76,7 @@ fuse F1, so opening it cuts nothing while the fuse is fitted.
 
 ## Optional: a contact to the Pi
 
-A spare, volt-free NC contact between **GPIO23 (pin 16)** and **GND (pin 20)** makes the page
+Relay pole 3, or a spare volt-free NC contact on the button, between **GPIO23 (pin 16)** and **GND (pin 20)** makes the page
 appear at once and name the button for certain. The Pi then also sends a reset itself, which stops
 the machine even if the J5 wire is broken. Nothing else may be connected to this contact. In
 `~/.config/cncui/cncui.ini`:
@@ -68,15 +92,17 @@ Then `sudo systemctl restart cncui`. With `nc`, a broken wire shows as pressed.
 
 ## Test
 
-**Power off, everything unplugged, J5 plug off the board.** Meter on continuity, on the two wires of the plug:
+**Power off, everything unplugged, J5 plug off the board.** Meter on continuity:
 
-1. Button out: open. Button in: closed. The other way round means it is on the NC contact.
+1. Across the button: closed when out, open when pressed. Across the J5 plug: closed (the relay is out).
 
-**Power on, spindle supply off, no tool in the spindle.**
+**Power on, spindle supply off, no tool in the spindle, J5 plug still off.** The relay clicks in, and the J5
+plug now reads open. Press: it reads closed. Power off, plug J5 in, power on.
 
 2. Button out: the screen shows Idle.
 3. Press: the red page within about 3 s, and it stays for as long as the button is in.
 4. Release: the orange page a few seconds later. Press OK.
+   Then, power off, take one wire off the button, power on: the DLC32 must stay dead. Put it back.
 5. Jog X 50 mm at 300 mm/min and press while it moves: it stops dead.
 6. Start a short job in the air, press, release, press OK: nothing starts to move by itself, and the job
    shows as ended.
