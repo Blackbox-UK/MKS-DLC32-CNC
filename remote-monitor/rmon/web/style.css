@@ -1,0 +1,188 @@
+/* Same palette and shaded look as the Pi controller (cncui/gfx.py) and the TFT43 UI. */
+@font-face {
+  font-family: "UiMono";
+  src: url("/static/fonts/DejaVuSansMono-Bold.ttf") format("truetype");
+  font-weight: bold;
+}
+:root {
+  --bg: rgb(18, 22, 30);
+  --bar: rgb(40, 48, 62);
+  --panel: rgb(30, 36, 48);
+  --button: rgb(62, 74, 96);
+  --text: rgb(236, 240, 245);
+  --dim: rgb(140, 152, 170);
+  --accent: rgb(56, 150, 250);
+  --green: rgb(40, 175, 90);
+  --yellow: rgb(240, 190, 40);
+  --orange: rgb(236, 125, 40);
+  --red: rgb(212, 56, 56);
+  --console: rgb(12, 15, 20);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+body {
+  font-family: "UiMono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-weight: bold;
+  font-size: 16px;
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+}
+
+.bar {
+  position: sticky; top: 0; z-index: 5;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 16px; padding-top: max(12px, env(safe-area-inset-top));
+  background: linear-gradient(rgb(52, 62, 80), var(--bar));
+  border-bottom: 1px solid rgb(20, 24, 32);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .4);
+}
+.bar-title { font-size: 20px; white-space: nowrap; }
+.bar { gap: 12px; }
+.views { display: flex; gap: 6px; flex: 1; justify-content: center; min-width: 0; }
+.views button {
+  font: inherit; color: var(--text); border: 0; cursor: pointer;
+  padding: 8px 16px; border-radius: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: linear-gradient(rgba(255,255,255,.18), rgba(255,255,255,0) 60%), var(--button);
+  box-shadow: inset 0 -2px 0 rgba(0,0,0,.25), 0 1px 3px rgba(0,0,0,.4);
+}
+.views button.active { background-color: var(--accent); }
+.views button .dot { width: 10px; height: 10px; margin-left: 8px; vertical-align: middle; }
+main.single { grid-template-columns: minmax(0, 1fr); max-width: 900px; }
+.bar-right { display: flex; align-items: center; gap: 12px; color: var(--dim); }
+.dot {
+  width: 16px; height: 16px; border-radius: 50%; display: inline-block; flex: none;
+  background: radial-gradient(circle at 35% 30%, rgba(255,255,255,.7), transparent 45%), var(--dim);
+  box-shadow: inset 0 -2px 3px rgba(0,0,0,.4);
+}
+.dot.ok { background-color: var(--green); }
+.dot.warn { background-color: var(--yellow); }
+.dot.bad { background-color: var(--red); }
+
+main {
+  display: grid; gap: 14px; padding: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr));
+  align-items: start;
+  max-width: 1500px; margin: 0 auto;
+}
+
+.card {
+  background: linear-gradient(rgb(36, 43, 57), var(--panel) 120px);
+  border: 1px solid rgb(48, 57, 74);
+  border-radius: 14px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255,255,255,.05);
+  overflow: hidden;
+}
+.card { min-width: 0; }
+.card.offline .dyn > :not(.banner) { opacity: .45; filter: grayscale(.6); }
+.dyn { display: grid; gap: 10px; min-width: 0; }
+.card-head {
+  display: flex; align-items: center; gap: 10px;
+  padding: 12px 14px;
+  background: linear-gradient(rgb(56, 66, 86), rgb(44, 52, 68));
+  border-bottom: 1px solid rgb(22, 26, 34);
+}
+.card-head .name { font-size: 20px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-head .host { color: var(--dim); font-size: 13px; }
+.pill {
+  padding: 6px 14px; border-radius: 10px; font-size: 18px; color: #000;
+  background: linear-gradient(rgba(255,255,255,.35), rgba(255,255,255,0) 60%), var(--button);
+  box-shadow: inset 0 -2px 0 rgba(0,0,0,.25), 0 1px 3px rgba(0,0,0,.4);
+  color: var(--text);
+}
+.pill.idle, .pill.ready, .pill.standby { background-color: var(--green); color: #031; }
+.pill.run, .pill.printing, .pill.home, .pill.jog { background-color: var(--accent); color: #fff; }
+.pill.hold, .pill.paused, .pill.door { background-color: var(--orange); color: #fff; }
+.pill.alarm, .pill.error, .pill.cancelled, .pill.shutdown { background-color: var(--red); color: #fff; }
+.pill.complete { background-color: var(--green); color: #031; }
+.pill.offline, .pill.unknown, .pill.connecting, .pill.sleep, .pill.check { background-color: var(--button); color: var(--text); }
+
+.body { padding: 12px; display: grid; gap: 10px; }
+.banner {
+  padding: 10px 14px; border-radius: 10px; font-size: 16px;
+  background: linear-gradient(rgba(255,255,255,.12), rgba(255,255,255,0)), var(--red);
+}
+.banner.warn { background-color: var(--orange); }
+.banner.info { background-color: var(--button); }
+
+.panel {
+  background: linear-gradient(rgb(26, 31, 42), rgb(22, 27, 36));
+  border: 1px solid rgb(46, 54, 70);
+  border-radius: 12px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.04), 0 1px 2px rgba(0,0,0,.5);
+  padding: 10px 14px;
+}
+
+/* DRO */
+.dro { display: grid; gap: 8px; }
+.axis { display: grid; grid-template-columns: auto 1fr; align-items: center; padding: 6px 14px; }
+.axis .letter { font-size: 54px; color: var(--accent); line-height: 1; padding-right: 10px; }
+.axis .vals { text-align: right; }
+.axis .work { font-size: 48px; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.axis .mach { color: var(--dim); font-size: 15px; }
+
+.row { display: flex; flex-wrap: wrap; gap: 8px; }
+.stat { flex: 1 1 0; min-width: 110px; overflow: hidden; }
+.stat.wide { flex-grow: 1.6; }
+.stat .k { color: var(--dim); font-size: 13px; }
+.stat .v { font-size: 21px; white-space: nowrap; }
+.stat .v small { font-size: 14px; color: var(--dim); }
+.on { color: var(--green); }
+
+/* job / progress */
+.job-title { display: flex; justify-content: space-between; gap: 10px; font-size: 18px; }
+.job-title .file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.progress { height: 20px; margin: 8px 0; border-radius: 4px; background: var(--console); overflow: hidden; }
+.progress > div {
+  height: 100%; width: 0;
+  background: linear-gradient(rgb(110, 185, 255), var(--accent) 55%, rgb(40, 115, 210));
+  transition: width .4s;
+}
+.progress.paused > div { background: linear-gradient(rgb(250, 170, 100), var(--orange)); }
+.job-meta { color: var(--dim); display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.job-meta b { color: var(--text); }
+.gline { color: var(--yellow); margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note { color: var(--dim); font-size: 13px; margin-top: 4px; }
+.printjob { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: center; }
+.printjob .thumb {
+  width: 96px; height: 96px; border-radius: 10px; background: var(--console) center/contain no-repeat;
+  border: 1px solid rgb(46, 54, 70);
+}
+.printjob .thumb[hidden] { display: none; }
+.printjob.nothumb { grid-template-columns: 1fr; }
+
+/* heaters */
+.heater .temp { font-size: 30px; }
+.heater .temp small { font-size: 16px; color: var(--dim); }
+.heater .pbar { height: 6px; background: var(--console); border-radius: 3px; overflow: hidden; margin-top: 4px; }
+.heater .pbar > div { height: 100%; background: var(--orange); width: 0; transition: width .4s; }
+.heater.hot .temp { color: var(--orange); }
+
+/* camera */
+.cam { position: relative; padding: 0; overflow: hidden; background: var(--console); aspect-ratio: 4 / 3; }
+.cam img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.cam .cam-label {
+  position: absolute; left: 8px; bottom: 8px; padding: 3px 8px; border-radius: 6px;
+  background: rgba(0,0,0,.55); color: var(--dim); font-size: 13px;
+}
+.cam.stale img { opacity: .4; }
+
+.lost {
+  position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
+  padding: 12px 20px; border-radius: 12px; background: var(--orange); color: #fff;
+  box-shadow: 0 4px 14px rgba(0,0,0,.5);
+}
+
+@media (max-width: 560px) {
+  main { padding: 10px; gap: 10px; }
+  .axis .letter { font-size: 42px; }
+  .axis .work { font-size: 38px; }
+  .stat .v { font-size: 19px; }
+  .card-head .host { display: none; }
+  .bar { flex-wrap: wrap; }
+  .views { order: 3; flex-basis: 100%; justify-content: stretch; }
+  .views button { flex: 1; padding: 8px 6px; }
+  .printjob .thumb { width: 72px; height: 72px; }
+  .heater .temp { font-size: 24px; }
+  .heater .temp small { font-size: 13px; }
+}
+.card[hidden] { display: none; }
