@@ -350,6 +350,8 @@ void protocol_exec_rt_system() {
             // report_feedback_message(Message::CriticalEvent);
 
             // if(ui_move_ctrl.limit_dis_delay_count == 2) {
+#ifndef MKS_SERIAL_SCREEN
+            // Not with a serial screen: LVGL isn't started then, and drawing would hang this task for good.
             if(alarm == ExecAlarm::HardLimit) {
                 if(mks_ui_page.mks_ui_page != MKS_UI_TEST) {
                     draw_global_popup("Hard limit!");
@@ -360,6 +362,7 @@ void protocol_exec_rt_system() {
                     draw_global_popup("Soft limit!");
                 }
             }
+#endif
             
                 // ui_move_ctrl.limit_dis_delay_count = 0;
             // }
@@ -388,6 +391,13 @@ void protocol_exec_rt_system() {
         if (rt_exec_state.bit.statusReport) {
             report_realtime_status(CLIENT_ALL);
             sys_rt_exec_state.bit.statusReport = false;
+        }
+        // Nothing to cancel when idle. A jog cancel can arrive while the jog is already ending, or during a reset
+        // (the state still says Jog then). Acting on it here would suspend an idle machine for good: it reports
+        // Idle but ignores every command until the next reset.
+        if (rt_exec_state.bit.motionCancel && sys.state == State::Idle) {
+            sys_rt_exec_state.bit.motionCancel = false;
+            rt_exec_state.bit.motionCancel     = false;
         }
         // NOTE: Once hold is initiated, the system immediately enters a suspend state to block all
         // main program processes until either reset or resumed. This ensures a hold completes safely.
