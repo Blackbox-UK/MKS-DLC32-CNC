@@ -103,6 +103,7 @@ class SimGrbl:
         self.spindle_on = False
         self.flood = False
         self.mist = False
+        self.ov_wait, self.ov_sent = 0, None
         self.jogging = False
         self.homing = None
         self.probing = None
@@ -239,10 +240,16 @@ class SimGrbl:
         spin = self.spindle_rpm * self.ov[2] / 100.0 if self.spindle_on else 0
         free = self.PLAN - len(self.moves) - (1 if self.cur else 0)
         parts = [st, f"MPos:{m}", f"Bf:{max(0, free)},{self.RX - len(self.rx)}", f"FS:{feed:.0f},{spin:.0f}",
-                 f"WCO:{w}", f"Ov:{self.ov[0]},{self.ov[1]},{self.ov[2]}"]
+                 f"WCO:{w}"]
         a = ("S" if self.spindle_on else "") + ("F" if self.flood else "") + ("M" if self.mist else "")
-        if a:
-            parts.append("A:" + a)
+        # like Grbl: at once after a change, otherwise only in every 10th report
+        ov = f"Ov:{self.ov[0]},{self.ov[1]},{self.ov[2]}"
+        self.ov_wait -= 1
+        if self.ov_wait <= 0 or (ov, a) != self.ov_sent:
+            self.ov_wait, self.ov_sent = 10, (ov, a)
+            parts.append(ov)
+            if a:
+                parts.append("A:" + a)
         if self.sd:
             pct = 100.0 * self.sd["done_bytes"] / max(1, self.sd["total_bytes"])
             parts.append(f"SD:{pct:.2f},{self.sd['name']}")

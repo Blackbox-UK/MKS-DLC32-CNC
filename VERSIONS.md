@@ -32,5 +32,6 @@ it also reports only `2022042101`.
 
 | Version | Commit | What changed |
 |---|---|---|
+| 0.3.1 | not tagged yet | Spindle and coolant no longer flash between on and off while running |
 | 0.3.0 | not tagged yet | Emergency stop page and reset, machine test script |
 | 0.1.0 | up to `6b2c23f` | Everything before that, including the webcam and the status feed |

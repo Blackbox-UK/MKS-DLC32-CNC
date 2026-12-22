@@ -59,7 +59,23 @@ class GrblTest(unittest.TestCase):
         self.assertTrue(g.sd_running)
         self.assertEqual(g.sd_line, 42)
         self.assertEqual(g.sd_line_text, "G1 X1")
-        self.assertFalse(g.spindle_on)
+        self.assertTrue(g.spindle_on and g.flood)  # no Ov: this report says nothing about them
+        g.handle_line("<Run|WPos:5.000,6.000,7.000|FS:500,0|Ov:100,100,100>")
+        self.assertFalse(g.spindle_on or g.flood)
+
+    def test_spindle_state_does_not_flicker(self):
+        self.unlock()
+        g = self.g
+        g.send("M3 S6000")
+        self.assertTrue(wait(lambda: g.spindle_on))
+        seen = set()
+        end = time.time() + 3.0
+        while time.time() < end:
+            seen.add(g.spindle_on)
+            time.sleep(0.01)
+        self.assertEqual(seen, {True})
+        g.send("M5")
+        self.assertTrue(wait(lambda: not g.spindle_on, 2))
 
     def test_stream_job_completes_without_overflow(self):
         self.unlock()
