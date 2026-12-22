@@ -52,6 +52,7 @@ enum class ExecAlarm : uint8_t {
     HomingFailPulloff  = 8,
     HomingFailApproach = 9,
     SpindleControl     = 10,
+    EStop              = 20,  // emergency stop button, see EStop.h
 };
 
 extern std::map<ExecAlarm, const char*> AlarmNames;

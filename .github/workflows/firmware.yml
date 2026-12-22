@@ -5,11 +5,13 @@ on:
     paths:
       - "firmware-src/**"
       - "tools/compare_firmware.py"
+      - "tools/test_estop_latch.cpp"
       - ".github/workflows/firmware.yml"
   pull_request:
     paths:
       - "firmware-src/**"
       - "tools/compare_firmware.py"
+      - "tools/test_estop_latch.cpp"
       - ".github/workflows/firmware.yml"
   workflow_dispatch:
 
@@ -45,6 +47,9 @@ jobs:
 
       - name: Install PlatformIO and esptool
         run: pip install platformio esptool && pip install --pre "capstone>=6.0.0a1"
+
+      - name: Test the E-stop logic
+        run: g++ -Wall -o /tmp/t tools/test_estop_latch.cpp && /tmp/t
 
       - name: Build
         working-directory: firmware-src/Firmware
