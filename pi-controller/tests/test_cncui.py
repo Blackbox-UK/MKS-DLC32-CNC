@@ -59,7 +59,23 @@ class GrblTest(unittest.TestCase):
         self.assertTrue(g.sd_running)
         self.assertEqual(g.sd_line, 42)
         self.assertEqual(g.sd_line_text, "G1 X1")
-        self.assertFalse(g.spindle_on)
+        self.assertTrue(g.spindle_on and g.flood)  # no Ov: this report says nothing about them
+        g.handle_line("<Run|WPos:5.000,6.000,7.000|FS:500,0|Ov:100,100,100>")
+        self.assertFalse(g.spindle_on or g.flood)
+
+    def test_spindle_state_does_not_flicker(self):
+        self.unlock()
+        g = self.g
+        g.send("M3 S6000")
+        self.assertTrue(wait(lambda: g.spindle_on))
+        seen = set()
+        end = time.time() + 3.0
+        while time.time() < end:
+            seen.add(g.spindle_on)
+            time.sleep(0.01)
+        self.assertEqual(seen, {True})
+        g.send("M5")
+        self.assertTrue(wait(lambda: not g.spindle_on, 2))
 
     def test_stream_job_completes_without_overflow(self):
         self.unlock()
@@ -226,6 +242,92 @@ class UITest(unittest.TestCase):
             self.assertTrue(app.running)
         finally:
             app.grbl.shutdown()
+
+
+class IdleTest(unittest.TestCase):
+    """Screen saver after 10 minutes, screen off after 30, and never while something runs."""
+
+    def setUp(self):
+        from cncui.app import App, load_config
+
+        self.sim = SimGrbl(speed=20.0, start_in_alarm=False)
+        self.app = App(load_config(None), link=SimLink(self.sim), headless=True)
+        self.light = []
+        self.app.backlight.set_pct = lambda pct: self.light.append(pct) or True
+        self.app.backlight.off = lambda: self.light.append(0) or True
+        self.g = self.app.grbl
+        self.g.start()
+        self.assertTrue(wait(lambda: self.g.connected and self.g.settings and self.g.queue_idle()))
+        self.app._check_idle()
+
+    def tearDown(self):
+        self.g.shutdown()
+
+    def after(self, minutes):
+        self.app.last_touch = time.monotonic() - minutes * 60
+        self.app._check_idle()
+        return self.app.idle
+
+    def test_saver_then_off_then_touch(self):
+        import pygame
+
+        app = self.app
+        self.assertIsNone(self.after(9.9))
+        self.assertEqual(self.after(10.1), "saver")
+        self.assertEqual(self.light[-1], 40)
+        app.saver.draw(app.canvas, time.monotonic())
+        self.assertEqual(self.after(30.1), "blank")
+        self.assertEqual(self.light[-1], 0)
+        self.assertEqual(app.canvas.get_at((360, 640))[:3], (0, 0, 0))
+        app.draw()
+        zero = next(b for b in app.ui.buttons if b.key == "nav_setup")
+        app._touch(pygame.FINGERDOWN, *zero.rect.center)
+        app._touch(pygame.FINGERUP, *zero.rect.center)
+        self.assertIsNone(app.idle)
+        self.assertEqual(self.light[-1], 100)
+        self.assertEqual(app.screen.name, "dro")  # the waking touch presses nothing
+        app._touch(pygame.FINGERDOWN, *zero.rect.center)
+        app._touch(pygame.FINGERUP, *zero.rect.center)
+        self.assertEqual(app.screen.name, "setup")
+
+    def test_never(self):
+        self.app.cfg.set("display", "saver_minutes", "0")
+        self.assertIsNone(self.after(29))
+        self.app.cfg.set("display", "blank_minutes", "0")
+        self.assertIsNone(self.after(1000))
+
+    def test_not_while_running(self):
+        g = self.g
+        g.send("M3 S3000")
+        self.assertTrue(wait(lambda: g.spindle_on))
+        self.assertIsNone(self.after(1000))
+        g.send("M5")
+        self.assertTrue(wait(lambda: not g.spindle_on))
+        self.assertEqual(self.after(1000), "blank")
+        g.send("G1 X100 F500")  # e.g. started from the PC
+        self.assertTrue(wait(lambda: g.state == G.ST_RUN))
+        self.app._check_idle()
+        self.assertIsNone(self.app.idle)
+
+    def test_emergency_stop_wakes_the_screen(self):
+        self.assertEqual(self.after(31), "blank")
+        self.sim.es = "1"
+        self.assertTrue(wait(lambda: self.g.estop == "active"))
+        self.app._check_idle()
+        self.assertIsNone(self.app.idle)
+        self.app.draw()
+        self.assertTrue(self.app.estop_overlay.visible)
+        self.assertIsNone(self.after(20))  # no screen saver over a stop
+        self.assertEqual(self.after(31), "blank")
+
+    def test_every_pattern_fits(self):
+        from cncui import saver
+
+        for make in saver.PATTERNS:
+            for _ in range(20):
+                far = max((x * x + y * y) ** 0.5 for path in make() for x, y in path)
+                self.assertLess(far, 1.03, make.__name__)
+                self.assertGreater(far, 0.95, make.__name__)
 
 
 class RotateTest(unittest.TestCase):

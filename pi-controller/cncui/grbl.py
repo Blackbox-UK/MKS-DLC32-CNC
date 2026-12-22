@@ -856,7 +856,7 @@ class Grbl:
         self.state_text = fields[0]
         self.state = _STATES.get(fields[0].split(":")[0], ST_UNKNOWN)
         estop = None
-        have_m = have_w = have_sd = have_a = have_ln = have_pn = False
+        have_m = have_w = have_sd = have_a = have_ov = have_ln = have_pn = False
         mpos = wpos = None
         for f in fields[1:]:
             if f.startswith("MPos:"):
@@ -875,6 +875,7 @@ class Grbl:
             elif f.startswith("Ov:"):
                 v = _floats(f[3:])
                 self.ov = (int(v[0]), int(v[1]), int(v[2]))
+                have_ov = True
             elif f.startswith("Bf:"):
                 v = _floats(f[3:], 2)
                 self.buf_blocks, self.buf_bytes = int(v[0]), int(v[1])
@@ -916,7 +917,8 @@ class Grbl:
         self._estop_status(estop)
         if not have_pn:
             self.pins = ""
-        if not have_a:
+        # Ov and A come together, only in every 10th or 20th report: without Ov, no A means "not said", not "off"
+        if have_ov and not have_a:
             self.spindle_on = self.spindle_ccw = self.flood = self.mist = False
         if not have_ln:
             self.sd_line, self.sd_line_text = 0, ""

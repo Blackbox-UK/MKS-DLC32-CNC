@@ -63,10 +63,10 @@ class MachineTest(unittest.TestCase):
     def test_stop_resets_and_raises(self):
         self.m.cmd("$X")
         self.m.cmd("M3 S3000")
-        self.assertIn("S", self.m.fresh_status().get("A", ""))
+        self.assertEqual(self.m.fresh_status()["rpm"], 3000)  # A isn't in every report
         with self.assertRaises(mt.Stop):
             self.m.stop("test")
-        self.assertNotIn("S", self.m.fresh_status().get("A", ""))
+        self.assertEqual(self.m.fresh_status()["rpm"], 0)
 
 
 if __name__ == "__main__":
