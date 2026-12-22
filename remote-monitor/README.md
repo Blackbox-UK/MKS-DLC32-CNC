@@ -22,7 +22,10 @@ remembered in that browser. For a dedicated screen, open `http://<rmon>:8090/?vi
 machine positions, feed, spindle speed and on/off, feed/rapid/spindle overrides, coolant,
 limit/probe inputs, alarm and Grbl messages, and the job: file, %, current line, elapsed,
 time left and finish time (for jobs the Pi streams, a PC sender through the Pi, or the
-DLC32's SD card). The Pi controller's USB webcam picture when it has one.
+DLC32's SD card). Emergency stop (our DLC32 build with the E-stop on J2): a big red
+EMERGENCY STOP banner while the button is in, orange once it is released but not yet reset
+on the Pi, from either source (Pi feed `estop`, or the DLC32's `|ES:1` / `|ES:0` status
+field). The Pi controller's USB webcam picture when it has one.
 
 **3D printer (Klipper via Moonraker)**: state (Standby / Printing / Paused / Complete /
 Error), file with its slicer thumbnail, progress, elapsed, time left and finish time, layer,

@@ -8,6 +8,7 @@ ALARMS = {
     1: "Hard limit", 2: "Soft limit", 3: "Reset while moving", 4: "Probe fail: already touching",
     5: "Probe fail: no contact", 6: "Homing fail: reset", 7: "Homing fail: door open",
     8: "Homing fail: pull-off", 9: "Homing fail: no switch", 10: "Homing fail: dual axis",
+    20: "Emergency stop",
 }
 
 
@@ -49,6 +50,9 @@ class Status:
         self.sd_line_text = ""
         self.alarm = None
         self.message = ""
+        # Emergency stop (our DLC32 build adds |ES:1 while the button is in, |ES:0 once it is
+        # released but not yet reset; no field when there is no stop): None | "active" | "released"
+        self.estop = None
 
     def parse(self, line):
         """Parse a "<...>" status report. Returns False if it isn't one."""
@@ -61,7 +65,7 @@ class Status:
         if state != "Alarm":
             self.alarm = None
         mpos = wpos = None
-        have_a = have_pn = have_sd = have_ln = False
+        have_a = have_pn = have_sd = have_ln = have_es = False
         for f in fields[1:]:
             key, _, val = f.partition(":")
             if key == "MPos":
@@ -93,6 +97,9 @@ class Status:
                     self.sd_pct = 0.0
                 self.sd_file = name
                 have_sd = True
+            elif key == "ES":
+                self.estop = "active" if val.strip() == "1" else "released"
+                have_es = True
             elif key == "SDLn":
                 num, _, text = val.partition(":")
                 try:
@@ -114,6 +121,8 @@ class Status:
             self.spindle_on = self.spindle_ccw = self.flood = self.mist = False
         if not have_pn:
             self.pins = ""
+        if not have_es:
+            self.estop = None
         if not have_sd:
             self.sd_pct, self.sd_file = None, ""
         if not have_ln:
@@ -151,6 +160,7 @@ class Status:
             "pins": self.pins,
             "alarm": self.alarm,
             "message": self.message,
+            "estop": self.estop,
             "sd": None if self.sd_pct is None else {
                 "file": self.sd_file, "pct": self.sd_pct,
                 "line": self.sd_line, "text": self.sd_line_text},
