@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#28303e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Workshop monitor</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="bar">
+  <div class="bar-title" id="title">Workshop monitor</div>
+  <nav class="views" id="views"></nav>
+  <div class="bar-right"><span id="clock"></span><span class="dot" id="link-dot" title="Connection to the monitor"></span></div>
+</header>
+<main id="machines"></main>
+<div class="lost" id="lost" hidden>Reconnecting to the monitor&hellip;</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

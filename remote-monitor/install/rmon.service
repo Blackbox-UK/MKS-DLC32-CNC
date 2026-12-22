@@ -1,0 +1,19 @@
+[Unit]
+Description=Remote monitor for the CNC and the 3D printer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@DIR@
+ExecStart=/usr/bin/python3 -m rmon --config /etc/rmon/rmon.ini
+Restart=always
+RestartSec=5
+# View-only web server: no extra privileges needed.
+NoNewPrivileges=yes
+ProtectSystem=full
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
