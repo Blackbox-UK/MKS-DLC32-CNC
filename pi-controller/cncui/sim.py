@@ -78,6 +78,7 @@ class SimGrbl:
                                              "G1 Y20", "G1 X0", "G1 Y0", "G0 Z3"]}
         self.net = {"mode": "STA", "state": "connected", "signal": 72, "ip": "192.168.1.57", "ssid": "HomeNet"}
         self.ssid = "HomeNet"
+        self.estop = False
         self.surface_mz = -38.0  # probe plate top, machine Z
         self._reset_machine(cold=True)
 
@@ -110,6 +111,22 @@ class SimGrbl:
     def _wpos(self):
         return [self.mpos[i] - self.wco[i] for i in range(3)]
 
+    def press_estop(self):
+        """E-stop on J5: the ESP32 is held in reset. No motion, no spindle, no answers."""
+        with self.lock:
+            self.estop = True
+            self.out.clear()
+            self.rx.clear()
+
+    def release_estop(self):
+        """The ESP32 starts again: it thinks the machine is at 0, but the work offsets are kept."""
+        with self.lock:
+            self._reset_machine()
+            self.mpos = [0.0, 0.0, 0.0]
+            self.interp.pos = self._wpos()
+            self.estop = False
+            self.boot()
+
     def boot(self):
         with self.lock:
             self._reset_machine(cold=False)
@@ -122,6 +139,8 @@ class SimGrbl:
     # ---------------------------------------------------------------- link side
     def receive(self, data):
         with self.lock:
+            if self.estop:
+                return
             for b in data:
                 if b == 0x3F:  # ?
                     self._status()
@@ -184,7 +203,8 @@ class SimGrbl:
         end = time.monotonic() + timeout
         while True:
             with self.lock:
-                self._update()
+                if not self.estop:
+                    self._update()
                 if self.out:
                     return self.out.popleft()
             if time.monotonic() >= end:

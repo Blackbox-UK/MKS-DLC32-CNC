@@ -10,6 +10,7 @@ from . import __version__, gfx
 from . import grbl as G
 from .link import make_link
 from .preview import Preview
+from .estop import EstopOverlay, start_estop
 from .ui import BAR_H, H, NAV_H, NAV_Y, UI, W, Confirm, Keyboard, NumPad
 
 DEFAULTS = {
@@ -25,6 +26,7 @@ DEFAULTS = {
     "camera": {"enabled": "auto", "device": "auto", "size": "640x480", "fps": "15", "rotate": "0",
                "stream_port": "8080"},
     "status": {"port": "8081"},
+    "estop": {"enabled": "no", "pin": "23", "contact": "nc"},
 }
 
 
@@ -94,6 +96,8 @@ class App:
         self.window_scale = window_scale
         self.running = True
         self.overlay = None
+        self.estop_overlay = EstopOverlay(self)
+        self.estop_input = None
         self.ui = UI(self)
         self.preview = Preview()
         self.backlight = Backlight()
@@ -271,19 +275,24 @@ class App:
     # ---------------------------------------------------------------- drawing
     def draw(self):
         c = self.canvas
+        if self.estop_overlay.update():
+            self.close_overlay()  # e.g. a "Run?" question from before the stop
+            self.last_touch = time.monotonic()
+            self.wake()
         c.fill(gfx.BG)
         self.ui.begin()
         self.screen.draw(c, self.ui)
         self._draw_bar(c)
         self._draw_nav(c)
         self.ui.draw_buttons(c)
-        if self.overlay is not None:
+        overlay = self.estop_overlay if self.estop_overlay.visible else self.overlay
+        if overlay is not None:
             if self._dim_layer is None:
                 self._dim_layer = pygame.Surface((W, H), pygame.SRCALPHA)
                 self._dim_layer.fill((0, 0, 0, 170))
             c.blit(self._dim_layer, (0, 0))
             self.ui.begin()
-            self.overlay.draw(self, c, self.ui)
+            overlay.draw(self, c, self.ui)
             self.ui.draw_buttons(c)
 
     _dim_layer = None
@@ -391,7 +400,7 @@ class App:
         mins = self.cfg.getfloat("display", "dim_minutes")
         if mins <= 0 or self.dimmed:
             return
-        busy = self.grbl.job_active or self.grbl.state in (G.ST_ALARM, G.ST_HOLD, G.ST_DOOR)
+        busy = self.grbl.job_active or self.grbl.estop is not None or self.grbl.state in (G.ST_ALARM, G.ST_HOLD, G.ST_DOOR)
         if busy:
             self.last_touch = time.monotonic()
             return
@@ -411,6 +420,7 @@ class App:
             from .encoder import start_encoder
 
             self.encoder = start_encoder(self)
+        self.estop_input = start_estop(self)
         clock = pygame.time.Clock()
         fps = self.cfg.getint("display", "fps")
         last_seq = -1
@@ -437,6 +447,8 @@ class App:
                             else pygame.FINGERUP
                         self._touch(t, x, y)
                         dirty = True
+                if self.estop_input is not None:
+                    self.estop_input.poll()
                 if self.ui.tick():
                     dirty = True
                 if self.grbl.seq != last_seq:
@@ -476,6 +488,8 @@ class App:
             self.grbl.shutdown()
             if self.encoder:
                 self.encoder.close()
+            if self.estop_input:
+                self.estop_input.close()
             self.wake()
             if self.touch is not None:
                 self.touch.close()

@@ -76,6 +76,14 @@ def _floats(s, n=3):
     return out
 
 
+# Lines only a controller sends. While the DLC32 is held in reset (E-stop on J5) its TX pin floats,
+# so whatever else arrives then is noise and must not count as an answer.
+_REPLY = re.compile(r"<[A-Z][a-z]+[|:>]|ok$|error[: ]\s*\d|ALARM:\d|Grbl \d|\[[A-Z0-9]+:|\$[0-9A-Za-z/_]+=")
+
+# commands a PC program may still send after an E-stop, before it is cleared on the screen
+_READ_ONLY = ("$$", "$I", "$G", "$#", "$N", "$")
+
+
 class PiJob:
     """State of a job streamed from the Pi."""
 
@@ -151,6 +159,7 @@ class Grbl:
     POLL_S = 0.2           # status report period while connected
     POLL_SLOW_S = 1.0      # while not answering
     LINK_TIMEOUT = 2.5     # no reply for this long = not connected
+    REBOOT_GAP = 1.0       # a start-up banner after this much silence = the controller restarted
     OK_TIMEOUT = 20.0      # give up waiting for "ok" to a UI command
     PLAN_SIZE = 16
 
@@ -171,6 +180,14 @@ class Grbl:
         self._stop_pending_at = None
         self._scan_n = []
         self._after_connect = False
+        # Emergency stop. E-stop on the DLC32's J5 (RESET) holds the ESP32 in reset, so all there is
+        # to see on the link is silence, then a restart. None, "active" or "released" (answering
+        # again, not cleared on the screen yet). Kept when the link reopens.
+        self.estop = None
+        self.estop_input = None      # E-stop contact on a Pi GPIO: True = pressed, None = not fitted
+        self._estop_pin = None       # latest reading, picked up by the Grbl thread
+        self.estop_seen = False      # the contact confirmed that it really was the button
+        self.estop_restarted = False  # the controller restarted: its position is lost
         self.reset_state()
 
         self.log = collections.deque(maxlen=400)
@@ -257,7 +274,7 @@ class Grbl:
 
     @property
     def can_move(self):
-        return self.connected and self.state in (ST_IDLE, ST_JOG) and not self.job_active
+        return self.connected and self.estop is None and self.state in (ST_IDLE, ST_JOG) and not self.job_active
 
     @property
     def spindle_max(self):
@@ -296,6 +313,10 @@ class Grbl:
             if not quiet:
                 self.set_msg("Not connected", True)
             return False
+        if self.estop is not None:
+            if not quiet:
+                self.set_msg("Clear the E-stop message first", True)
+            return False
         if self.job is not None and self.job.active:
             if not quiet:
                 self.set_msg("Job running: wait or stop it first", True)
@@ -305,6 +326,57 @@ class Grbl:
                 return False
             self._cmdq.append(line)
         return True
+
+    # ---- emergency stop
+    def set_estop_input(self, pressed):
+        """Reading of the E-stop contact wired to the Pi (estop.py), from the UI thread."""
+        self._estop_pin = pressed
+
+    def _check_estop_input(self):
+        pressed = self._estop_pin
+        if pressed == self.estop_input:
+            return
+        self.estop_input = pressed
+        if pressed:
+            self._estop_begin("E-stop pressed")
+            self.estop_seen = True
+            # J5 has already stopped the DLC32. If that wire is broken, this still does.
+            if self.link.is_open:
+                self.realtime(RT_RESET)
+        elif self.estop == "active" and self.connected:
+            self._estop_release()
+        self._changed()
+
+    def clear_estop(self):
+        """The person has read the message. Only possible once the controller answers again."""
+        if self.estop == "released":
+            self.estop = None
+            self.estop_seen = self.estop_restarted = False
+            self._log(LOG_INFO, "E-stop cleared on the screen")
+            self._changed()
+
+    def _estop_begin(self, why):
+        if self.estop != "active":
+            self.estop = "active"
+            self.estop_seen = self.estop_restarted = False
+            self._log(LOG_ERR, why)
+        with self._lock:
+            self._cmdq.clear()  # nothing queued before the stop may run after it
+            self._remoteq.clear()
+            self._inflight.clear()
+        self.last_status = ""   # don't keep telling the PC "Run"
+        self._stop_pending_at = None
+        j = self.job
+        if j is not None and j.active:
+            j.state = PiJob.ABORTED
+            j.ended = time.monotonic()
+            j.error_msg = why
+        self._changed()
+
+    def _estop_release(self):
+        self.estop = "released"
+        self._log(LOG_INFO, "Controller answering again after the stop")
+        self._changed()
 
     def realtime(self, byte):
         with self._lock:
@@ -330,6 +402,8 @@ class Grbl:
             return "error:9"
         if self.job is not None and self.job.active:
             return "error:8"  # the Pi is running a job itself
+        if self.estop is not None and line.strip() not in _READ_ONLY:
+            return "error:9"  # not until the E-stop message is cleared on the screen
         with self._lock:
             self._remoteq.append(line)
         return None
@@ -400,6 +474,7 @@ class Grbl:
     # ------------------------------------------------------------------ thread
     def _run(self):
         while not self._stop.is_set():
+            self._check_estop_input()
             if self._new_link is not None:
                 try:
                     self.link.close()
@@ -408,6 +483,8 @@ class Grbl:
                 self.link = self._new_link
                 self._new_link = None
                 self._link_lost("Link changed", quiet=True)
+                if not self.estop_input:
+                    self.estop = None
                 self._next_open = 0.0
             if not self.link.is_open:
                 now = time.monotonic()
@@ -489,13 +566,8 @@ class Grbl:
             self.connected = False
             self.state = ST_UNKNOWN
             self.state_text = "----"
-            with self._lock:
-                self._cmdq.clear()  # never replay stale commands (e.g. jogs) when it answers again
-                self._inflight.clear()
-            if self.job is not None and self.job.active:
-                self.job.state = PiJob.ABORTED
-                self.job.ended = now
-                self.job.error_msg = "Controller stopped answering"
+            # also drops queued commands: never replay stale ones (e.g. jogs) when it answers again
+            self._estop_begin("Controller stopped answering")
             self.set_msg("No reply from controller", True)
 
         # stop sequence: reset once at rest
@@ -594,10 +666,22 @@ class Grbl:
 
     # ------------------------------------------------------------------ parsing
     def handle_line(self, s):
-        self._last_rx = time.monotonic()
-        if not self.connected:
-            self.connected = True
-            self.set_msg("Connected")
+        if _REPLY.match(s):
+            now = time.monotonic()
+            silent = now - self._last_rx
+            self._last_rx = now
+            restarted = s.startswith("Grbl ") and silent > self.REBOOT_GAP
+            if not self.connected:
+                self.connected = True
+                self.set_msg("Connected")
+            elif restarted and self.estop is None:
+                self._estop_begin("Controller restarted")  # a press too short for the timeout
+            if self.estop is not None and restarted:
+                self.estop_restarted = True
+            if self.estop == "active" and not self.estop_input:
+                self._estop_release()
+        elif not self.connected:
+            return  # noise on the line
         if s.startswith("<"):
             self.last_status = s
             self._parse_status(s)
