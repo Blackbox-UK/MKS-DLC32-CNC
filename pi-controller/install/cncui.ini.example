@@ -83,12 +83,3 @@ stream_port = 8080
 # read-only JSON status for the remote monitor: http://<Pi IP>:8081/api/status (0 = off).
 # Nothing can be sent to the controller through it.
 port = 8081
-
-[estop]
-# The E-stop itself is wired to the DLC32's J5 and needs nothing here: the screen warns when the
-# controller goes silent. With a second contact of the button wired between a GPIO and GND
-# the screen also knows at once that it really was the button (docs/ESTOP.md).
-enabled = no
-pin = 23
-# nc = contact opens when pressed (a broken wire then also shows as pressed); no = closes
-contact = nc

@@ -1,113 +1,88 @@
 # Emergency stop
 
-## What J5 is
-
-J5 (silkscreen **RESET**, bottom edge, beside the SD slot) is the ESP32's reset line, not a Grbl
-input (V2.1_003 schematic, sheet 2):
-
-| J5 pin | Net |
-|---|---|
-| 1 (G) | GND |
-| 2 (S) | ESP32 `EN`, pulled up to 3.3 V by R1, C2 to GND |
-
-Joining the two pins holds the processor in reset. So:
-
-- **An NC button can't go straight on J5.** The DLC32 would be dead until you press the button.
-- An NO button straight on J5 works, but a broken wire looks exactly like "not pressed".
-- **An NC button with a relay** (next section) works and is fail-safe. This is the way to wire it.
-
-| When pressed | Why |
-|---|---|
-| Motion stops at once, no ramp | nothing sends steps any more. The motors can stay energised: U3 (74HC595) keeps its last outputs |
-| Spindle command drops to 0 | the PWM pin (IO32) goes open, R39 pulls it low, so the 0-10 V converter should give 0 V. The spindle coasts down |
-| **Supplies stay live** | reset cuts no power: 12/24 V, the 100 V spindle supply and the Pi stay on |
-| The DLC32 can't report it | no processor, no status. The screen takes the silence for the stop |
-
-When released, the DLC32 restarts and calls the place it is standing machine position 0. The work zero
-is wrong until you home or zero again.
-
-## Wiring: NC button and a relay
-
-The button keeps a relay pulled in. Pressing it, or a broken button wire, or a lost supply, drops the relay
-out, and the relay's own contacts do the stopping. No firmware change.
-
-**Relay:** 2 or more changeover poles (a 4-pole plug-in relay with a socket is handy), a DC coil of the same
-voltage as the machine supply (12 or 24 V), and gold-plated contacts, because J5 carries only a tiny
-current. **Button:** latching, one NC contact.
-
-```
- J13 +12/24V ----[ E-stop NC ]----+----( relay coil )----+---- J13 -
-                                  |                      |
-                                  +----|<|---------------+   diode, e.g. 1N4007,
-                                    band on the + side       if the relay has none
-
- pole 1:  COM -- J5 pin 1 (G)     NC -- J5 pin 2 (S)     closes when the relay drops: DLC32 in reset
- pole 2:  COM, NO -- in place of the bridge on the spindle supply's ON/OFF terminals
- pole 3:  COM -- Pi GND (pin 20)  NO -- Pi GPIO23 (pin 16)     optional, see below
-```
-
-"NC" and "NO" at the relay mean with the coil **off**. J13 is the +12/24V- output at the top edge (J6
-at the left edge is the same supply). Check + and - with a meter.
-
-**Pole 2 cuts the spindle.** J5 alone only takes its speed signal to 0. First check in the
-spindle supply's manual that opening ON/OFF switches the output off, and measure the voltage across the
-terminals: it must be within the relay's contact rating. If ON/OFF isn't suitable, have pole 2
-switch a contactor in the spindle supply's input. Keep any mains wiring away from the J5 and Pi wires.
-
-**Flashing the DLC32 over USB with the machine supply off:** the relay is out, so the board stays in reset.
-Unplug J5 while you flash, and plug it back in afterwards.
-
-Don't use the DLC32's J3 (SWITCH) for this as it is: on the schematic it is in parallel with
-fuse F1, so opening it cuts nothing while the fuse is fitted.
-
-## On the screen
+A latching button with one **normally closed (NC)** contact, wired to an input of the DLC32. Its firmware
+(`mks_dlc32_v2_1_tft43` build) does the stopping; the Pi's screen shows it and resets it.
 
 | | |
 |---|---|
-| ![](screens/20-estop.png) | ![](screens/21-estop-released.png) |
+| Pressed, or a wire breaks or comes off | steppers and spindle signal off within a few milliseconds, SD or Pi job ended. The stop latches |
+| While stopped | G-code, jog, home and unlock are refused, whoever sends them |
+| Button released | still stopped, until **Reset** on the screen (or `$EStop/Reset` from a terminal) |
+| Reset | refused while the button is in. Nothing moves; the machine is ready again |
+| Power-up with the button in, or not wired | starts stopped |
 
-- **Pressed**: the red page appears about 3 seconds after the controller goes silent. The job is ended and
-  everything queued, from the screen or a PC, is thrown away.
-- **Released**: the orange page appears. Nothing can move, from the screen or a PC through the
-  Pi, until you press OK. A PC can only read settings until then.
-- With J5 alone the Pi can't tell a pressed button from a DLC32 without power or a loose cable,
-  and the red page says so. It also shows if you switch off the DLC32 and leave the Pi on.
-- If the Pi starts while the button is already in, there is only "No reply" in the top bar.
+## What it does not do
 
-## Optional: a contact to the Pi
+- **It doesn't cut any power.** The 100 V spindle supply stays live, and the spindle stops because its
+  speed signal goes to 0, so it coasts down. Switch the supply off before touching the tool.
+- **It depends on the DLC32's firmware running.** If the processor hangs, the button does nothing. Keep
+  the machine's power switch within reach.
+- A short circuit between the two button wires looks like "not pressed". Test it regularly.
 
-Relay pole 3, or a spare volt-free NC contact on the button, between **GPIO23 (pin 16)** and **GND (pin 20)** makes the page
-appear at once and name the button for certain. The Pi then also sends a reset itself, which stops
-the machine even if the J5 wire is broken. Nothing else may be connected to this contact. In
-`~/.config/cncui/cncui.ini`:
+A second NC contact on the button that cuts the spindle supply's power, directly if it is rated
+for it or through a contactor, covers the first two for the spindle.
 
-```ini
-[estop]
-enabled = yes
-pin = 23
-contact = nc
-```
+## Wiring
 
-Then `sudo systemctl restart cncui`. With `nc`, a broken wire shows as pressed.
+**Flash the new firmware first.** In the old one, SCL is the flood coolant output, and the button would
+short it to GND.
+
+Power off. Take the button off **J5**, and leave J5 empty: it is the processor's reset line, and an NC
+contact there keeps the DLC32 off. Wire the NC contact to the 4-pin **I2C** header **J2**, at the top right of
+the board, just left of the Probe plug:
+
+| J2 pin (as printed) | Connect |
+|---|---|
+| 3V3 | **nothing** |
+| G | one side of the NC contact |
+| SDA | **nothing** (IO0: held low at power-up, it stops the DLC32 from starting) |
+| SCL (IO4) | the other side of the NC contact |
+
+Either way round. Volt-free contact only, with nothing else on it. Keep the wires away from the spindle and
+motor cables, twisted together. Flood coolant (`M8`) has no output any more in this build.
+
+## Flashing the DLC32
+
+This updates only the program, and **keeps your `$$` settings**. Save a copy of them first anyway.
+
+1. Machine power off, USB to the PC, everything that uses the COM port closed.
+2. In the folder with `dlc32_estop_app_0x10000.bin` (COM13 was the port last time):
+   ```
+   esptool --chip esp32 --port COM13 --baud 460800 write_flash 0x10000 dlc32_estop_app_0x10000.bin
+   ```
+   The address must be `0x10000`. If it fails, use `--baud 115200`.
+3. Unplug USB, wire the button, power on.
+
+To go back to the version before: `write_flash 0x0 dlc32_tft43_full_flash_0x0.bin` (in the project
+files, `tft43-firmware/`). That one wipes the settings. **Take the button off J2 first.**
+
+## The screen
+
+| Pressed | Released | Controller silent | Controller restarted |
+|---|---|---|---|
+| ![](screens/20-estop.png) | ![](screens/21-estop-released.png) | ![](screens/22-controller-stopped.png) | ![](screens/23-controller-back.png) |
+
+The last two are not the button: the DLC32 has lost its power or its cable. After a restart its
+position is wrong until you home or zero again.
 
 ## Test
 
-**Power off, everything unplugged, J5 plug off the board.** Meter on continuity:
+**Power off, J2 plug off the board**, meter on continuity across the plug: closed with the button out,
+open with it in.
 
-1. Across the button: closed when out, open when pressed. Across the J5 plug: closed (the relay is out).
+**Plug on, spindle supply off, no tool in the spindle:**
 
-**Power on, spindle supply off, no tool in the spindle, J5 plug still off.** The relay clicks in, and the J5
-plug now reads open. Press: it reads closed. Power off, plug J5 in, power on.
+1. Power on with the button out: Idle.
+2. Press: the red page at once, with "Release the button first" greyed out.
+3. Release: still stopped, and the green Reset appears. Press it: Idle, and nothing moves.
+4. Pull the J2 plug: same as pressed. Plug it back in with the power off.
+5. Power on with the button in: it starts on the red page.
+6. Jog X 50 mm at 300 mm/min and press while it moves: it stops dead.
+7. Start a short job in the air, press, release, Reset: the job shows as ended, and nothing carries on.
 
-2. Button out: the screen shows Idle.
-3. Press: the red page within about 3 s, and it stays for as long as the button is in.
-4. Release: the orange page a few seconds later. Press OK.
-   Then, power off, take one wire off the button, power on: the DLC32 must stay dead. Put it back.
-5. Jog X 50 mm at 300 mm/min and press while it moves: it stops dead.
-6. Start a short job in the air, press, release, press OK: nothing starts to move by itself, and the job
-   shows as ended.
+**Spindle supply on, still no tool, stand clear:**
 
-**Spindle supply on, still no tool, stand clear.**
+8. Spindle at 25 %, press: it slows down and stops, and stays stopped after Reset. Meter on the 0-10 V
+   converter's output: 0 V while pressed.
 
-7. Spindle at 25 %, press: it must slow down and stop, and stay stopped after the release. Meter on
-   the converter's output: 0 V while pressed. If not, don't rely on J5 for the spindle.
+Do steps 2 and 3 again before each day's work.

@@ -4,6 +4,11 @@ File: **`dlc32_tft43_full_flash_0x0.bin`** (exactly 4 MB, written at address 0x0
 This is the `mks_dlc32_v2_1_tft43` build: Grbl_Esp32 with a serial port for the TFT43 on
 EXP1 and the `$Net/...` WiFi commands the Network tab uses. It does not drive the TS24.
 
+**This build needs an emergency stop button** (NC contact between SCL and G on J2). Without it the
+DLC32 starts in emergency stop and stays there: see
+[pi-controller/docs/ESTOP.md](../../pi-controller/docs/ESTOP.md), which also has a quicker way to
+update that keeps your settings.
+
 Time: about 15 minutes. You need a PC, the DLC32's USB cable and a serial terminal
 (LaserGRBL, UGS, or the Arduino serial monitor at 115200 baud).
 

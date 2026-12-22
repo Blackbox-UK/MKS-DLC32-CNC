@@ -148,13 +148,21 @@ def main():
     shot("18-dro-pc-job")
     pc.close()
     br.close()
-    # E-stop on J5: the controller is held in reset, then restarts
+    # E-stop: pressed, released, then a controller that lost its power
     sim.press_estop()
     wait(app, lambda: g.estop == "active")
     shot("20-estop")
     sim.release_estop()
-    wait(app, lambda: g.estop == "released" and g.connected)
+    wait(app, lambda: g.estop == "released")
     shot("21-estop-released")
+    tap_key("estop_reset")
+    wait(app, lambda: g.estop is None)
+    sim.controller_off()
+    wait(app, lambda: g.estop == "active")
+    shot("22-controller-stopped")
+    sim.controller_on()
+    wait(app, lambda: g.estop == "released" and g.connected)
+    shot("23-controller-back")
     g.shutdown()
     print("\n".join(shots))
 

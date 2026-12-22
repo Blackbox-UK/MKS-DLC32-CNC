@@ -27,7 +27,7 @@ screen are tested against a built-in simulated controller (`tests/`, `tools/scre
 | Tool | spindle off / 25 / 50 / 75 / 100 % of `$30` / any rpm, flood and mist, feed / spindle / rapid overrides |
 | Code | console of what was sent and received, the job's current line, keyboard to send any command (with history), quick `$$ $# $G $I ?` |
 | Camera | (when a USB webcam is plugged in) live picture of the machine with X/Y/Z, the job card, pause / resume, stop and feed override under it. The same picture streams to a browser on a PC or phone at `http://<Pi IP>:8080` |
-| (all) | **Emergency stop**: a full-screen warning when the controller is stopped by the E-stop on J5, and nothing moves afterwards until it is cleared. Wiring and test: [docs/ESTOP.md](docs/ESTOP.md) |
+| (all) | **Emergency stop**: a full-screen page while the DLC32 is stopped by its E-stop button, with a Reset button that works once the button is released. Also comes up when the controller stops answering. Wiring, flashing and test: [docs/ESTOP.md](docs/ESTOP.md) |
 | (all) | **Network bridge**: a G-code sender on a PC drives the DLC32 through the Pi over the network while the screen keeps the live readout (see below) |
 | Setup | link (direct UART, USB, WiFi, demo), probe settings (plate thickness, feed, distance, lift), brightness and auto-dim, reset controller, controller settings, restart app, shut down the Pi, about |
 | Network | the DLC32's WiFi: status, scan, join (password on the keyboard), hotspot, off. Same `$Net/...` commands as the TFT43 |
@@ -124,7 +124,7 @@ python3 tools/screenshots.py            # regenerate docs/screens
   hold, an alarm or controller reset ends it. Stop = feed hold, then soft reset once stopped
   (as on the TFT43). The line being cut is found by matching the reported position to the
   toolpath.
-- `cncui/estop.py`: the emergency stop page and the optional E-stop contact on a GPIO.
+- `cncui/estop.py`: the emergency stop page.
 - `cncui/bridge.py`: the network bridge (TCP server for a PC sender).
 - `cncui/status.py`: read-only JSON status for the remote monitor,
   `http://<Pi IP>:8081/api/status` (`[status] port`, 0 = off). GET only.
