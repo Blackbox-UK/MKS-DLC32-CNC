@@ -39,6 +39,18 @@
     #define BOARD_NAME              "Board:MKS DLC32 CNC V1.0"
 #endif
 
+#ifdef MKS_SERIAL_SCREEN
+// Serial touch screen instead of the TS24/TS35, on EXP1 (3.3 V logic):
+//   EXP1-7 = LCD_CS  = IO25 through the 74HC125 buffer U7 -> DLC32 TX (screen RX)
+//   EXP1-8 = LCD_RS  = IO33, wired straight to the ESP32   -> DLC32 RX (screen TX)
+//   EXP1-9 = GND, EXP1-10 = 5V
+// EXP1-5 (LCD_TOUCH_CS, IO26) also goes through U7, so it is output-only and cannot
+// receive; leave it unconnected.
+#define SCREEN_UART_TX              GPIO_NUM_25
+#define SCREEN_UART_RX              GPIO_NUM_33
+#define SCREEN_UART_BAUD            115200
+#endif
+
 #ifdef MKS_TS24
 #define FW_NAME                     "V2.1(8M.H24.20220421)"
 #else
