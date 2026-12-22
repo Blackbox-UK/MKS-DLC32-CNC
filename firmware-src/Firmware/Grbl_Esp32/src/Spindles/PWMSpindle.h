@@ -41,6 +41,7 @@ namespace Spindles {
         void             stop() override;
         void             config_message() override;
         uint32_t        calc_pwm_value(uint32_t input);
+        void             ramp_output(uint32_t duty);
         virtual ~PWM() {}
 
     protected:

@@ -120,10 +120,38 @@ namespace Spindles {
     }
 
     uint32_t PWM::calc_pwm_value(uint32_t input) {
-        uint32_t output;
-        output = 1 << _pwm_precision;
-        output = (input * output) / 1000;
-        return output;
+#ifdef MKS_SERIAL_SCREEN
+        const uint32_t full = _max_rpm;  // $30 = 100% duty
+#else
+        const uint32_t full = 1000;  // the MKS screens send S0-S1000 whatever $30 is
+#endif
+        if (full == 0) {
+            return 0;
+        }
+        uint64_t duty = ((uint64_t)input << _pwm_precision) / full;
+        return duty > _pwm_period ? _pwm_period : (uint32_t)duty;
+    }
+
+    // A reset or an emergency stop has switched the output off: nothing may switch it on again.
+    static bool stopping() { return sys.abort || sys_rt_exec_state.bit.reset || estop_latched(); }
+
+    // Speeds up gently (2 s for 0-100%) and slows down at once.
+    void PWM::ramp_output(uint32_t duty) {
+        const uint32_t step = _pwm_period / 100 + 1;
+
+        // Also called from the stepper interrupt, and by an override in mid-cut, which can't wait
+        if (!xPortInIsrContext() && sys.state != State::Cycle) {
+            while (!stopping() && (uint32_t)_current_pwm_duty + step < duty) {
+                set_output(_current_pwm_duty + step);
+                delay(20);
+            }
+        }
+        if (!stopping()) {
+            set_output(duty);
+        }
+        if (stopping()) {  // checked again: the stop may have come just before the line above
+            set_output(_pwm_off_value);
+        }
     }
 
     uint32_t PWM::set_rpm(uint32_t rpm) {
@@ -165,12 +193,6 @@ namespace Spindles {
 
         uint32_t pwm_value;
 
-        uint32_t origin_value;
-        uint32_t last_value;
-        uint32_t diff_value;
-        uint8_t mode;
-
-
         if (_output_pin == UNDEFINED_PIN) {
             return rpm;
         }
@@ -185,9 +207,6 @@ namespace Spindles {
             rpm = _min_rpm;
         }
 
-        origin_value = sys.spindle_speed;
-        last_value = rpm;
-
         sys.spindle_speed = rpm;
 
         if (_piecewide_linear) {
@@ -196,45 +215,11 @@ namespace Spindles {
             grbl_msg_sendf(CLIENT_ALL, MsgLevel::Info, "Warning: Linear fit not implemented yet.");
 
         } else {
-            if (rpm == 0) {
-                pwm_value = _pwm_off_value;
-            } else {
-                // pwm_value = map_uint32_t(rpm, _min_rpm, _max_rpm, _pwm_min_value, _pwm_max_value);
-               pwm_value =  calc_pwm_value(rpm);
-            }
+            pwm_value = rpm == 0 ? _pwm_off_value : calc_pwm_value(rpm);
         }
 
         set_enable_pin(gc_state.modal.spindle != SpindleState::Disable);
-
-
-        // diff_value
-        if(origin_value < last_value) {
-            diff_value = last_value - origin_value;
-        }
-        else if(origin_value > last_value) {
-            diff_value = origin_value - last_value;
-        }
-
-        if(last_value == 0) {  
-            set_output(0);
-        }
-        else if(origin_value < last_value) {
-            for(uint32_t i = origin_value; i < last_value; i++) {
-                set_output(calc_pwm_value(i));
-                if((last_value - i) < (diff_value / 2)) { delay(1); }  
-            }
-        }
-        else if(origin_value == last_value) {
-
-        }
-        else if(origin_value > last_value) {
-            for(uint32_t i = origin_value; i > last_value; i--) {
-                set_output(calc_pwm_value(i));
-                // delay(1);
-            }
-        }
-
-        // set_output(pwm_value);
+        ramp_output(pwm_value);
 
         return 0;
     }
