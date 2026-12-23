@@ -23,6 +23,8 @@ jobs:
       - run: pip install platformio pygame pyserial
       - name: Build the simulator
         run: ./fluidnc/build.sh sim
+      - name: Let the simulator open FluidNC's web and telnet ports (80 and 23) without root
+        run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=23
       - name: Test FluidNC with our config and patches
         working-directory: fluidnc
         run: python -m unittest discover -s tests

@@ -56,6 +56,9 @@ python3 -m unittest discover -s tests       # FluidNC, our config and the E-stop
 cd ../pi-controller && python3 -m unittest discover -s tests
 ```
 
+The simulator opens ports 80 and 23, so as a normal user first run
+`sudo sysctl -w net.ipv4.ip_unprivileged_port_start=23`.
+
 GitHub Actions does the same on every push (workflow "FluidNC build", files under Artifacts).
 
 The simulator (`sim/`) is FluidNC's own PC build with pretend pins: it counts the step pulses, works out where the
