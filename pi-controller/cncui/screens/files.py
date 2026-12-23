@@ -5,8 +5,10 @@ import threading
 import pygame
 
 from .. import gcode, gfx
+from ..grbl import error_text
 from ..ui import GAP, M, TOP, W
 from . import Screen
+from .setup import pi_ip
 
 EXTS = (".nc", ".gcode", ".gc", ".ngc", ".tap", ".cnc", ".g", ".ncc", ".txt", ".nc1")
 ROW = 72
@@ -38,9 +40,13 @@ class FilesScreen(Screen):
         self.off = 0
         self.sel = None      # path (Pi) or name (SD)
         self.sd_seen = -1
+        self._load_id = 0    # the newest load; older ones still running are ignored
+        self.address = ""    # of the upload page
 
     # ---------------------------------------------------------------- listing
     def on_show(self):
+        ip = pi_ip() if self.app.file_server is not None else ""
+        self.address = ip if ip[:1].isdigit() else ""
         if self.source == "pi":
             self.refresh()
         elif not self.grbl.sd_files and self.grbl.connected and not self.grbl.job_active:
@@ -114,19 +120,51 @@ class FilesScreen(Screen):
     def select_file(self, path):
         self.sel = path
         loaded = self.app.loaded
-        if loaded is not None and loaded.path == path:
+        if loaded is not None and loaded.path == path and not loaded.changed():
             return
+        self.load(path)
+
+    def load(self, path):
         self.app.loading = path
+        self._load_id += 1
+        me = self._load_id
+        if self.app.loaded is not None and self.app.loaded.path == path:
+            self.app.loaded = None      # the old contents must not be shown or run any more
         rapid = max(self.grbl.setting_float(110, 0), self.grbl.setting_float(111, 0)) or 1500.0
 
         def work():
             job = gcode.load(path, rapid_rate=rapid)
-            if self.app.loading == path:
+            if me == self._load_id:
                 self.app.loaded = job
                 self.app.loading = None
                 self.grbl._changed()
 
         threading.Thread(target=work, daemon=True).start()
+
+    def file_arrived(self, path):
+        """The upload page saved this file (called on the UI thread)."""
+        if self.source == "pi":
+            off = self.off
+            self.refresh()
+            self.off = off
+            self.scroll(0)
+        loaded = self.app.loaded
+        if self.app.loading == path:
+            self.load(path)
+        elif loaded is not None and loaded.path == path:
+            if self.grbl.job_active:
+                self.app.loaded = None   # don't slow a running job down: read it when it is tapped
+            else:
+                self.load(path)
+
+    def reload_changed(self, job):
+        """True (and reads it again) if the file on disk is no longer the one that was checked."""
+        if self.app.loaded is job and not job.changed():
+            return False
+        if self.app.loaded is job:
+            self.load(job.path)
+        self.grbl.set_msg("The file has changed: check it, then press Run again", True)
+        return True
 
     def rows(self):
         if self.source == "pi":
@@ -253,8 +291,12 @@ class FilesScreen(Screen):
                 lines.append(f"About {gcode.fmt_duration(job.est_seconds)}")
                 if job.error:
                     lines.append(job.error)
+                if job.reject:
+                    i, code = job.reject
+                    lines[2:] = [f"Can't run: line {job.src_line[i]}, error {code}", error_text(code)]
                 for i, t in enumerate(lines):
-                    gfx.text(c, t, 26 if i == 0 else 22, gfx.TEXT if i == 0 else gfx.DIM, x, info.y + 14 + i * 38, w=w)
+                    col = gfx.lighten(gfx.RED, 60) if job.reject and i >= len(lines) - 2 else gfx.DIM
+                    gfx.text(c, t, 26 if i == 0 else 22, gfx.TEXT if i == 0 else col, x, info.y + 14 + i * 38, w=w)
         elif self.source == "sd" and self.sel:
             app.preview.draw(c, prev, None, None, None, "No preview")
             size = next((s for n, s in g.sd_files if n == self.sel), 0)
@@ -265,8 +307,13 @@ class FilesScreen(Screen):
         else:
             app.preview.draw(c, prev, None, None, None, "Select a file")
             gfx.text(c, "Tap a file to see it.", 22, gfx.DIM, x, info.y + 14, w=w)
+            if self.source == "pi" and self.address:
+                port = app.file_server.port
+                gfx.text(c, "Send files from a PC:", 22, gfx.DIM, x, info.y + 66, w=w)
+                gfx.text(c, f"http://{self.address}" + ("" if port == 80 else f":{port}"), 26, gfx.TEXT, x,
+                         info.y + 98, w=w)
 
-        ok = g.can_move and ((self.source == "pi" and job is not None and job.total > 0) or
+        ok = g.can_move and ((self.source == "pi" and job is not None and job.total > 0 and not job.reject) or
                              (self.source == "sd" and bool(self.sel)))
         label = "Run"
         ui.add("run", (M, 1156 - RUN_H, W - 2 * M, RUN_H), label, "play", gfx.GREEN, enabled=ok, size=32,
@@ -276,10 +323,12 @@ class FilesScreen(Screen):
         g = self.grbl
         if self.source == "pi":
             job = self.app.loaded
-            if job is None:
+            if job is None or self.reload_changed(job):
                 return
 
             def go():
+                if self.reload_changed(job):
+                    return
                 if g.start_job(job):
                     self.app.show_name("dro")
 

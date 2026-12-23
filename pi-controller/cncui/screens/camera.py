@@ -89,6 +89,7 @@ class CameraScreen(Screen):
             hold = g.state in (G.ST_HOLD, G.ST_DOOR) or (pi and j.state == PiJob.PAUSED)
             if hold:
                 ui.add("c_resume", (xs[0], BTN_Y, bw, h), "Resume", "play", gfx.GREEN, size=24, stack=True,
+                       enabled=not (pi and j.state == PiJob.PAUSED),
                        on_click=g.resume_job if pi else lambda: g.realtime(G.RT_RESUME))
             else:
                 ui.add("c_pause", (xs[0], BTN_Y, bw, h), "Pause", "pause", gfx.ORANGE, size=24, stack=True,

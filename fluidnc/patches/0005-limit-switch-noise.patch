@@ -1,0 +1,47 @@
+diff --git a/FluidNC/src/Machine/LimitPin.cpp b/FluidNC/src/Machine/LimitPin.cpp
+index f1e1570..5432257 100644
+--- a/FluidNC/src/Machine/LimitPin.cpp
++++ b/FluidNC/src/Machine/LimitPin.cpp
+@@ -51,7 +51,30 @@ namespace Machine {
+         EventPin::init();
+     }
+ 
++    // Reads the switch once per ms until it gives the same answer 10 times running, so that
++    // electrical noise isn't taken for a switch. One that is really pressed always gets there.
++    bool LimitPin::steady() {
++        const int SAMPLES = 10;
++        bool      last    = read();
++        for (int same = 1; same < SAMPLES;) {
++            delay_ms(1);
++            bool now = read();
++            same     = now == last ? same + 1 : 1;
++            last     = now;
++        }
++        return last;
++    }
++
+     void LimitPin::trigger(bool active) {
++        // Not while homing, where a delay would move the home position, or at start-up
++        if (active && _pHardLimits && !state_is(State::Homing) && !state_is(State::Starting)) {
++            if (!steady()) {
++                log_debug("Ignored noise on " << _legend);
++                registerEvent(this);  // report the pin's state again at the next poll, so nothing is missed
++                return;
++            }
++            log_info("Limit switch: " << _legend);
++        }
+         if (active) {
+             if (Homing::approach()) {
+                 // Prevent spamming with rapid-fire events if motion
+diff --git a/FluidNC/src/Machine/LimitPin.h b/FluidNC/src/Machine/LimitPin.h
+index 4c3b37d..e40d458 100644
+--- a/FluidNC/src/Machine/LimitPin.h
++++ b/FluidNC/src/Machine/LimitPin.h
+@@ -32,6 +32,7 @@ namespace Machine {
+         LimitPin(axis_t axis, motor_t motorNum, int8_t direction, bool& phardLimits);
+ 
+         void trigger(bool active) override;
++        bool steady();
+ 
+         void makeDualMask();  // makes this a mask for motor0 and motor1
+         void setExtraMotorLimit(axis_t axis, motor_t motorNum);

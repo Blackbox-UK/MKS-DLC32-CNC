@@ -6,12 +6,14 @@ on:
       - "firmware-src/**"
       - "tools/compare_firmware.py"
       - "tools/test_estop_latch.cpp"
+      - "tools/test_link_check.cpp"
       - ".github/workflows/firmware.yml"
   pull_request:
     paths:
       - "firmware-src/**"
       - "tools/compare_firmware.py"
       - "tools/test_estop_latch.cpp"
+      - "tools/test_link_check.cpp"
       - ".github/workflows/firmware.yml"
   workflow_dispatch:
 
@@ -50,6 +52,9 @@ jobs:
 
       - name: Test the E-stop logic
         run: g++ -Wall -o /tmp/t tools/test_estop_latch.cpp && /tmp/t
+
+      - name: Test the job line checksums
+        run: g++ -Wall -o /tmp/t tools/test_link_check.cpp && /tmp/t
 
       - name: Build
         working-directory: firmware-src/Firmware

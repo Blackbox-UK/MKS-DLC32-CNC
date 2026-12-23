@@ -1,5 +1,7 @@
 #pragma once
 
+#include "LinkCheck.h"
+
 /*
   Serial.h - Header for system level commands and real-time processes
   Part of Grbl
@@ -53,6 +55,13 @@ uint8_t client_get_rx_buffer_available(uint8_t client);
 void execute_realtime_command(Cmd command, uint8_t client);
 bool is_realtime_command(uint8_t data);
 
+// The client that sent the last reset command (0x18).
+extern volatile uint8_t reset_client;
+
 // mks
 void serila_write_into_buffer(uint8_t *data);
 void serial_web_input_into_buffer(uint8_t *data);
+
+#ifdef MKS_SERIAL_SCREEN
+extern LinkCheck screen_check;  // checksums on job lines from the serial screen
+#endif

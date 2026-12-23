@@ -1,0 +1,156 @@
+diff --git a/FluidNC/src/Channel.cpp b/FluidNC/src/Channel.cpp
+index 809bbc5..69d5af8 100644
+--- a/FluidNC/src/Channel.cpp
++++ b/FluidNC/src/Channel.cpp
+@@ -395,7 +395,20 @@ Error       Channel::pollLine(char* line) {
+         } else {
+             ch = read();
+             if (ch < 0) {
+-                break;
++                // A single-byte command that arrived inside a job line, and the line didn't go on
++                ch = _filter.due(millis());
++                if (ch < 0) {
++                    break;
++                }
++                if (_check.active()) {
++                    handleRealtimeCharacter((uint8_t)ch);
++                }
++                continue;
++            }
++            if (!is_realtime_command(ch)) {
++                _filter.text(ch);
++            } else if (static_cast<Cmd>(ch) != Cmd::StatusReport && !_filter.command(ch, millis()) && _check.active()) {
++                continue;
+             }
+         }
+         _active = true;
+@@ -413,7 +426,11 @@ Error       Channel::pollLine(char* line) {
+             --_cnt;
+         }
+ 
+-        if (lineComplete(effective_line, ch)) {
++        // Checked lines skip the line editor: a control character made by noise would start it echoing
++        if (_check.active() ? Channel::lineComplete(effective_line, ch) : lineComplete(effective_line, ch)) {
++            if (!checkedLine(effective_line)) {
++                continue;  // answered already
++            }
+             _pending_ack.store(true, std::memory_order_release);
+             return Error::Ok;
+         }
+@@ -446,7 +463,37 @@ void Channel::registerVirtualPin(pinnum_t pinnum, InputPin* obj) {
+     _virtual_pins[pinnum] = obj;
+ }
+ 
++// Checks a complete line. True: run it. False: it has been answered here.
++bool Channel::checkedLine(char* line) {
++    if (state_is(State::Alarm) || state_is(State::ConfigAlarm) || state_is(State::Critical)) {
++        _check.stop();  // the job is over, and what follows is typed or sent without a checksum
++    }
++    LinkCheck::Action action = _check.line(line);
++    switch (action) {
++        case LinkCheck::Plain:
++        case LinkCheck::Run:
++            return true;
++        case LinkCheck::Ok:
++            sendLine(MsgLevelNone, "ok");
++            break;
++        case LinkCheck::Refuse: {
++            LogStream msg(*this, "error:");
++            msg << int(_check.error());
++            break;
++        }
++        case LinkCheck::Line:
++        case LinkCheck::Resend: {
++            char text[16];
++            snprintf(text, sizeof(text), "[%s:%02X]", action == LinkCheck::Resend ? "RESEND" : "LINE", _check.next());
++            sendLine(MsgLevelNone, std::string(text));
++            break;
++        }
++    }
++    return false;
++}
++
+ void Channel::ack(Error status) {
++    _check.result(static_cast<uint8_t>(status));
+     _pending_ack.store(false, std::memory_order_release);
+     if (status == Error::Ok) {
+         sendLine(MsgLevelNone, "ok");
+diff --git a/FluidNC/src/Channel.h b/FluidNC/src/Channel.h
+index 0248159..b0f407e 100644
+--- a/FluidNC/src/Channel.h
++++ b/FluidNC/src/Channel.h
+@@ -16,6 +16,7 @@
+ 
+ #pragma once
+ 
++#include "LinkCheck.h"
+ #include "Error.h"        // Error
+ #include "GCode.h"        // gc_modal_t
+ #include "Types.h"        // MotorMask
+@@ -117,6 +118,12 @@ protected:
+ 
+     UTF8 _utf8;
+ 
++    // Checksums on job lines and the filter for single-byte commands made by noise (LinkCheck.h)
++    LinkCheck   _check;
++    NoiseFilter _filter;
++
++    bool checkedLine(char* line);
++
+     bool _ended   = false;
+     bool _percent = false;
+ 
+@@ -200,6 +207,9 @@ public:
+     // after a reset, so that anything already sent will not be processed.
+     virtual void flushRx();
+ 
++    // A reset ends the checking of job lines.
++    void stopCheck() { _check.stop(); }
++
+     // realtimeOkay() returns true if the channel can currently interpret the character as
+     // a Grbl realtime character.  Some situations where it might return false are when
+     // the channel is being used for file upload or if the channel is doing line editing
+diff --git a/FluidNC/src/Serial.cpp b/FluidNC/src/Serial.cpp
+index 93d362b..afe34db 100644
+--- a/FluidNC/src/Serial.cpp
++++ b/FluidNC/src/Serial.cpp
+@@ -133,6 +133,7 @@ void AllChannels::flushRx() {
+     auto channels = snapshot_channels();
+     for (auto channel : channels) {
+         channel->flushRx();
++        channel->stopCheck();
+         channel->release_processing_ref();
+     }
+ }
+diff --git a/FluidNC/src/UartChannel.cpp b/FluidNC/src/UartChannel.cpp
+index 476cbc6..7c744cc 100644
+--- a/FluidNC/src/UartChannel.cpp
++++ b/FluidNC/src/UartChannel.cpp
+@@ -186,10 +186,17 @@ int UartChannel::rx_buffer_available() {
+ }
+ 
+ bool UartChannel::realtimeOkay(char c) {
+-    return _lineedit->realtime(c);
++    return _uart_num ? true : _lineedit->realtime(c);
+ }
+ 
+ bool UartChannel::lineComplete(char* line, char c) {
++    if (_uart_num) {
++        // A program is on the other end, not a person: no line editing. A control character made by
++        // noise would otherwise start it, and it echoes everything from then on.
++        bool complete = Channel::lineComplete(line, c);
++        _peer_spoke |= complete;
++        return complete;
++    }
+     if (_lineedit->step(c)) {
+         _peer_spoke     = true;
+         _linelen        = _lineedit->finish();
+@@ -203,7 +210,7 @@ bool UartChannel::lineComplete(char* line, char c) {
+ 
+ int UartChannel::read() {
+     auto c = _uart->read();
+-    if (c == 0x11) {
++    if (c == 0x11 && !_uart_num) {  // on the Pi's wire it can only be noise
+         // 0x11 is XON.  If we receive that, it is a request to use software flow control
+         // 0 0 means use default values from uart.cpp
+         _uart->setSwFlowControl(true, 0, 0);

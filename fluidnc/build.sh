@@ -25,6 +25,9 @@ fetch() {
     for p in "$HERE"/patches/*.patch; do
         git -C "$d" apply --index "$p"
     done
+    # The line check is shared with the Grbl_Esp32 firmware, so that the Pi can't meet two versions of it
+    cp ../firmware-src/Firmware/Grbl_Esp32/src/LinkCheck.h "$d/FluidNC/src/"
+    git -C "$d" add FluidNC/src/LinkCheck.h
     # FluidNC takes its version text from the nearest tag
     git -C "$d" -c user.name=build -c user.email=build@localhost commit -q -m "DLC32 build $BUILD"
     git -C "$d" tag -f "$VERSION" >/dev/null

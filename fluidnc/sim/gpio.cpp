@@ -8,6 +8,7 @@
 //   estop       E-stop button pressed (contact open)
 //   probe       tool touching the plate
 //   x y z       that axis's limit switch held closed by hand
+//   x5 y5 z5    a pulse of 5 ms (any number) on that switch's wire, once, when the word appears
 //   plate=-20   the probe plate's height: probe closes when Z is at or below this
 // Output file sim_out.txt: physical X Y Z in mm (0 = at the MAX switch).
 
@@ -37,6 +38,8 @@ static SimAxis axes[3] = {
 };
 static std::atomic<bool> out_level[64];
 static bool              held[3], estop, probe;
+static std::string       pulse[3];
+static std::chrono::steady_clock::time_point pulse_end[3];
 static double            plate = -1e9;
 
 static double mm(int a) {
@@ -53,7 +56,7 @@ static void read_control() {
     std::ifstream f("sim_pins.txt");
     bool          h[3] = { false, false, false }, e = false, p = false;
     double        pl = -1e9;
-    std::string   w;
+    std::string   w, pulses[3];
     while (f >> w) {
         if (w == "estop") {
             e = true;
@@ -63,10 +66,18 @@ static void read_control() {
             pl = atof(w.c_str() + 6);
         } else if (w.size() == 1 && w[0] >= 'x' && w[0] <= 'z') {
             h[w[0] - 'x'] = true;
+        } else if (w[0] >= 'x' && w[0] <= 'z' && isdigit(w[1])) {
+            pulses[w[0] - 'x'] = w;
         }
     }
     for (int i = 0; i < 3; i++) {
         held[i] = h[i];
+        if (pulses[i] != pulse[i]) {
+            pulse[i] = pulses[i];
+            if (!pulse[i].empty()) {
+                pulse_end[i] = now + std::chrono::milliseconds(atoi(pulse[i].c_str() + 1));
+            }
+        }
     }
     estop = e;
     probe = p;
@@ -79,7 +90,7 @@ static bool pin_level(int pin) {
     for (int a = 0; a < 3; a++) {
         if (pin == axes[a].limit) {  // NO contact to ground with a pull-up
             double p = mm(a);
-            return !(held[a] || p >= 0 || p <= -axes[a].travel);
+            return !(held[a] || std::chrono::steady_clock::now() < pulse_end[a] || p >= 0 || p <= -axes[a].travel);
         }
     }
     if (pin == 22) {

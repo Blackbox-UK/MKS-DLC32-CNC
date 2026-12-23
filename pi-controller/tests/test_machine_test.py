@@ -4,6 +4,7 @@ Run:  python3 -m unittest discover -s tests   (from the pi-controller folder)
 """
 import os
 import sys
+import types
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -67,6 +68,49 @@ class MachineTest(unittest.TestCase):
         with self.assertRaises(mt.Stop):
             self.m.stop("test")
         self.assertEqual(self.m.fresh_status()["rpm"], 0)
+
+    def wire(self, noise=None):
+        args = types.SimpleNamespace(wire_seconds=0.7, wire_rpm=8000.0)
+        sim = self.m.link.sim
+        self.con.yes = lambda prompt, default=False: True
+        self.m.cmd("$X")
+        before = self.m.fresh_status()["pos"]
+        self.spindle_seen = False
+
+        def damage(data):
+            self.spindle_seen |= sim.spindle_on
+            return noise(data, sim) if noise else data
+        sim.noise = damage
+        t = mt.Tester(self.m, self.con, args)
+        t.run_stage("wire")
+        sim.noise = None
+        st = self.m.fresh_status()
+        self.assertTrue(self.spindle_seen, self.con.lines)
+        self.assertEqual((st["pos"], st["state"], st["rpm"]), (before, "Idle", 0))
+        return t.results[-1]
+
+    def test_wire_clean(self):
+        self.assertEqual(self.wire()[1:], ("PASS", "0 damaged with spindle off, 0 damaged with spindle on"))
+
+    def test_wire_damage_with_the_spindle_on(self):
+        n = [0]
+
+        def noise(data, sim):
+            if sim.state == "Check" and sim.spindle_on and data.startswith(b"G2 "):
+                n[0] += 1
+                if n[0] == 5:
+                    return data.replace(b"J", b"K")
+                if n[0] == 9:
+                    return data.replace(b"\n", b"J")  # lost line end: one answer fewer
+            return data
+        res = self.wire(noise)
+        self.assertEqual(res[1], "FAIL")
+        self.assertRegex(res[2], r"^0 damaged with spindle off, [2-9] damaged with spindle on$")
+
+    def test_wire_reset_by_damage(self):
+        def noise(data, sim):
+            return b"\x18" if sim.state == "Check" and data.startswith(b"G2 ") else data
+        self.assertEqual(self.wire(noise)[1], "FAIL")
 
 
 if __name__ == "__main__":

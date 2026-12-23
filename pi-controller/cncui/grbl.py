@@ -14,6 +14,7 @@ import threading
 import time
 
 from . import fluidnc
+from . import linkcheck
 from .link import LinkError
 
 ST_UNKNOWN, ST_IDLE, ST_RUN, ST_HOLD, ST_JOG, ST_ALARM, ST_DOOR, ST_CHECK, ST_HOME, ST_SLEEP = range(10)
@@ -103,6 +104,14 @@ class PiJob:
         self.exec_seg = 0
         self.errors = 0
         self.error_msg = ""
+        # Checksums (linkcheck.py), with firmware that has them. None: lines go out as they are.
+        self.link = None        # "start" until the controller has agreed, then "run"
+        self.link_tries = 0     # goes at the same point without getting any further
+        self.accepted = 0       # lines the controller has taken; the closing line counts too
+        self.query = None       # `sent` when we asked where the controller is
+        self.rewind_at = None   # last answer while going back to `accepted`
+        self.wait_from = 0.0    # last answer, or last time we asked
+        self.resent = 0         # damaged or lost lines
         self.started = time.monotonic()
         self.ended = None
 
@@ -520,22 +529,31 @@ class Grbl:
         if not job.total:
             self.set_msg("Nothing to run in this file", True)
             return False
+        if job.reject is not None:
+            i, code = job.reject
+            self.set_msg(f"Not started. Line {job.src_line[i]}: error {code}: {error_text(code)}", True)
+            return False
         if self.remote_busy:
             self.set_msg("The PC is sending to the controller", True)
             return False
         with self._lock:
             self._cmdq.clear()
-            self.job = PiJob(job)
+            j = PiJob(job)
+            j.link = "start" if linkcheck.supported(self.version) else None
+            self.job = j
         self._log(LOG_INFO, f"Job started: {job.name} ({job.total} lines)")
+        if j.link is None:
+            self._log(LOG_INFO, "This controller can't check lines for damage")
         self.set_msg(f"Running {job.name}")
         return True
 
     def resume_job(self):
-        """Carry on after a job paused itself on an error."""
+        """Carry on after a feed hold. Not after a rejected line: the controller skipped it, so
+        every move after it would start from the wrong place."""
         j = self.job
         if j and j.state == PiJob.PAUSED:
-            j.state = PiJob.RUNNING
-            j.error_msg = ""
+            self.set_msg("The controller rejected a line: stop the job", True)
+            return
         self.realtime(RT_RESUME)
         self._changed()
 
@@ -596,6 +614,13 @@ class Grbl:
     def _write(self, data):
         self.link.write(data)
 
+    def _write_rt(self, byte):
+        """A real-time command. While lines are checked the controller takes one inside a line for
+        noise, so end the line first in case its own end was damaged."""
+        if byte in (RT_HOLD, RT_RESUME, RT_RESET) and self.job is not None and self.job.active and self.job.link:
+            byte = b"\n" + byte
+        self._write(byte)
+
     def _link_opened(self):
         self.reset_state_keep_log()
         self.link_open = True
@@ -635,7 +660,7 @@ class Grbl:
         while self._rtq:
             with self._lock:
                 b = self._rtq.popleft()
-            self._write(b)
+            self._write_rt(b)
             name = {RT_HOLD: "[feed hold]", RT_RESUME: "[resume]", RT_RESET: "[reset]",
                     RT_JOG_CANCEL: "[jog cancel]"}.get(b)
             if name:
@@ -655,7 +680,7 @@ class Grbl:
             rested = self.state_text.startswith("Hold:0") or self.state in (ST_IDLE, ST_ALARM, ST_UNKNOWN)
             if rested or now - self._stop_pending_at > 5.0:
                 self._stop_pending_at = None
-                self._write(RT_RESET)
+                self._write_rt(RT_RESET)
                 self._log(LOG_TX, "[reset]")
                 with self._lock:
                     self._cmdq.clear()
@@ -737,6 +762,9 @@ class Grbl:
         j = self.job
         if j is None or j.state != PiJob.RUNNING:
             return
+        if j.link:
+            self._send_checked_lines(j)
+            return
         lines = j.job.lines
         used = sum(n for n, _, _ in self._inflight)
         burst = 0
@@ -751,6 +779,100 @@ class Grbl:
             used += len(data)
             j.sent += 1
             burst += 1
+
+    # ---- job lines with a counter and checksum (linkcheck.py). Line i has counter i + 1.
+    LINK_WAIT = 2.0    # no answer for this long: ask where the controller is
+    LINK_TRIES = 20
+    LINK_QUIET = 0.15  # after a damaged line: long enough for the lines already sent to be refused
+
+    def _send_checked_lines(self, j):
+        now = time.monotonic()
+        if j.link == "start":
+            if self._inflight and (self._inflight[0][1] != "link" or now - j.wait_from < 1.0):
+                return
+            self._inflight.clear()
+            j.link_tries += 1
+            if j.link_tries > self.LINK_TRIES:
+                j.state = PiJob.ABORTED
+                j.ended = now
+                j.error_msg = "Not started: the wire to the controller is too noisy"
+                self.set_msg(j.error_msg, True)
+                return
+            data = linkcheck.frame(linkcheck.START, 0)
+            self._write(data)
+            self._inflight.append((len(data), "link", None))
+            j.wait_from = now
+            return
+        if j.rewind_at is not None:
+            if now - j.rewind_at < self.LINK_QUIET:
+                return
+            j.rewind_at = j.query = None
+            self._inflight.clear()
+            j.sent = j.accepted
+            j.link_tries += 1
+            j.wait_from = now
+        elif self._inflight and self.state != ST_HOLD and now - j.wait_from > self.LINK_WAIT:
+            # Either the controller is busy with a long move, or a line end or an answer was lost.
+            # The empty line ends a broken line and asks which one is next.
+            self._write(b"\n")
+            j.query = j.sent
+            j.wait_from = now + 3.0
+        if j.link_tries > self.LINK_TRIES:
+            j.state = PiJob.PAUSED
+            j.error_msg = "The wire to the controller is too noisy"
+            self.set_msg(j.error_msg, True)
+            self._write_rt(RT_HOLD)
+            self._log(LOG_TX, "[feed hold]")
+            return
+        lines = j.job.lines
+        used = sum(n for n, _, _ in self._inflight)
+        burst = 0
+        while j.sent <= len(lines) and burst < 50:
+            text = lines[j.sent] if j.sent < len(lines) else linkcheck.STOP
+            data = linkcheck.frame(text, j.sent + 1)
+            if self._inflight and used + len(data) > self.rx_buffer:
+                break
+            if not self._inflight:
+                j.wait_from = now
+            self._write(data)
+            self._inflight.append((len(data), "job", j.sent))
+            self.sent_lines.append(text)
+            used += len(data)
+            j.sent += 1
+            burst += 1
+
+    def _link_reply(self, damaged, counter):
+        """[RESEND:hh] or [LINE:hh]: the controller has taken every line before counter hh."""
+        j = self.job
+        if j is None or j.link != "run" or j.state != PiJob.RUNNING:
+            return
+        now = time.monotonic()
+        n = j.accepted + ((counter - j.accepted - 1) & 0xFF)
+        if n > j.sent:
+            return  # can't be: the answer itself was damaged
+        self._accepted(j, n)
+        while self._inflight and self._inflight[0][2] < n:
+            self._inflight.popleft()
+        if not damaged:
+            if j.query is None:
+                return
+            damaged = n < j.query
+            j.query = None
+        if damaged:
+            if j.rewind_at is None:
+                j.resent += 1
+                src = j.job.src_line[n] if n < len(j.job.src_line) else "end"
+                self._log(LOG_INFO, f"Line {src} was damaged on the wire: sent again")
+            j.rewind_at = now
+
+    def _accepted(self, j, n):
+        if n > j.accepted:
+            j.accepted = n
+            j.link_tries = 0
+        j.acked = max(j.acked, min(n, j.job.total))
+        j.wait_from = time.monotonic()
+        if j.rewind_at is not None:
+            j.rewind_at = j.wait_from
 
     # ------------------------------------------------------------------ parsing
     def handle_line(self, s):
@@ -795,8 +917,16 @@ class Grbl:
             # "error:N" (Grbl) or "error N" (Grbl_Esp32 busy reply)
             m = re.search(r"(\d+)", s)
             code = int(m.group(1)) if m else 0
-            self._log(LOG_ERR, s)
+            j = self.job
+            if not (j is not None and j.link and (j.link == "start" or j.state == PiJob.PAUSED)):
+                # (checked lines after a rejected one are all refused with the same error)
+                self._log(LOG_ERR, s)
             self._reply(code)
+            return
+        m = re.fullmatch(r"\[(RESEND|LINE):([0-9A-F]{2})\]", s)
+        if m:
+            self._link_reply(m.group(1) == "RESEND", int(m.group(2), 16))
+            self._changed()
             return
         if self.remote is not None and s not in ("ok",) and not s.startswith("error"):
             if (self._inflight and self._inflight[0][1] == "remote") or \
@@ -906,6 +1036,11 @@ class Grbl:
                 self.set_msg(f"Error {code}: {self.error_text(code)}", True)
             return
         _, tag, ref = self._inflight.popleft()
+        if tag == "link":
+            if code is None and self.job is not None:
+                self.job.link = "run"
+                self.job.link_tries = 0
+            return
         if tag == "remote":
             self._to_pc("ok" if code is None else f"error:{code}")
             r = self.remote
@@ -928,15 +1063,19 @@ class Grbl:
         if tag == "job":
             j = self.job
             if j is not None:
-                j.acked = max(j.acked, ref + 1)
+                self._accepted(j, ref + 1)
+                if j.link and j.state == PiJob.PAUSED:
+                    return
                 if code is not None:
                     j.errors += 1
                     src = j.job.src_line[ref] if ref < len(j.job.src_line) else ref + 1
-                    j.error_msg = f"Line {src}: error {code}: {self.error_text(code)}"
-                    self.set_msg(j.error_msg, True)
+                    if j.state != PiJob.PAUSED:  # the first one is the cause, the rest follow from it
+                        j.error_msg = f"Line {src}: error {code}: {self.error_text(code)}"
+                        self.set_msg(j.error_msg, True)
+                    self._log(LOG_ERR, f"line {src}: {j.job.lines[ref] if ref < j.job.total else ''}")
                     if j.state == PiJob.RUNNING:
                         j.state = PiJob.PAUSED
-                        self._write(RT_HOLD)
+                        self._write_rt(RT_HOLD)
                         self._log(LOG_TX, "[feed hold]")
         else:
             if ref.startswith("$J=") and self._cancel_jog_on_ok:
@@ -1079,11 +1218,12 @@ class Grbl:
                 j.exec_line = max(j.exec_line, bisect.bisect_right(job.seg_end, best))
             elif self.state == ST_IDLE and j.acked >= j.sent:
                 j.exec_line = j.acked
-            if j.acked >= job.total and self.state == ST_IDLE and not self._inflight:
+            if j.acked >= job.total and (not j.link or j.sent > job.total) and self.state == ST_IDLE and not self._inflight:
                 j.state = PiJob.DONE
                 j.exec_line = job.total
                 j.ended = time.monotonic()
-                self._log(LOG_INFO, f"Job finished: {job.name}")
+                self._log(LOG_INFO, f"Job finished: {job.name}" +
+                          (f", {j.resent} damaged lines sent again" if j.resent else ""))
                 self.set_msg(f"Job finished in {_dur(j.elapsed)}")
                 with self._lock:
                     self._cmdq.append("$G")
