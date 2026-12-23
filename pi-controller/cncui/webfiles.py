@@ -1,10 +1,12 @@
-"""Web page to put G-code on the Pi from a PC or phone:  http://<Pi IP>/
+"""The Pi's web page, for a PC or phone:  http://<Pi IP>/   Live job progress, camera and
+G-code upload. The page itself is web/index.html.
 
 Files go into the G-code folder ([files] dir) and show up in Files -> Pi on the touchscreen.
-The page can only list that folder and add to it: it can't start a job, delete anything or
-send anything to the controller.
+The page can only show the machine's status, list that folder and add to it: it can't start,
+pause or stop a job, delete anything or send anything to the controller.
 
     GET /                        the page
+    GET /api/status              what the machine is doing (status.py), read once a second by the page
     GET /api/files               [{"name", "size", "mtime"}, ...]
     PUT /api/files/<name>        the file as the request body; ?replace=1 to overwrite
 
@@ -21,6 +23,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .screens.files import EXTS
+from .status import status
 
 MAX_SIZE = 200 << 20          # bytes in one file
 KEEP_FREE = 200 << 20         # never fill the SD card further than this
@@ -28,101 +31,8 @@ CHUNK = 64 << 10
 TMP_PREFIX = ".upload-"       # hidden, so a half-received file is never listed on the screen
 BAD_CHARS = set('/\\:*?"<>|')
 
-PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width"><title>CNC files</title><style>
-*{box-sizing:border-box}
-body{margin:0 auto;padding:24px 16px;max-width:720px;background:#15181c;color:#e8eaed;
-font:17px/1.45 system-ui,"Segoe UI",Roboto,sans-serif}
-h1{font-size:26px;margin:0 0 16px}h2{font-size:19px;margin:32px 0 8px}
-#drop{display:block;border:2px dashed #5b6672;border-radius:12px;padding:36px 16px;text-align:center;
-background:#1e2329;cursor:pointer}
-#drop.over,#drop:focus-within{border-color:#4aa8ff;background:#22303d}
-#drop b{display:block;font-size:20px}
-#pick{position:absolute;opacity:0;width:1px;height:1px}
-.dim{color:#a3adb8}.ok{color:#6fdc8c}.err{color:#ff8f8f}
-#log div{padding:8px 2px;overflow-wrap:anywhere}
-table{width:100%;border-collapse:collapse}td{padding:9px 6px;border-top:1px solid #323941}
-td:first-child{overflow-wrap:anywhere}td+td{text-align:right;white-space:nowrap;color:#a3adb8}
-</style></head><body>
-<h1>Send G-code to the CNC</h1>
-<label id="drop"><b>Choose files</b><span class="dim">or drop them here</span>
-<input id="pick" type="file" multiple accept="@EXTS@"></label>
-<div id="log" role="status"></div>
-<p class="dim">Files show up on the touchscreen under Files, Pi. Jobs are started there, not from this page.</p>
-<h2>On the Pi</h2><table><tbody id="list"></tbody></table>
-<script>
-const $ = id => document.getElementById(id);
-const size = n => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : n >= 1024 ? Math.round(n / 1024) + " KB" : n + " B";
-let names = new Set(), queue = Promise.resolve();
-
-async function list() {
-  try {
-    const r = await fetch("/api/files", {cache: "no-store"});
-    if (!r.ok) throw 0;
-    const files = await r.json();
-    names = new Set(files.map(f => f.name));
-    $("list").replaceChildren(...files.map(f => {
-      const tr = document.createElement("tr");
-      for (const t of [f.name, size(f.size), new Date(f.mtime * 1000).toLocaleString([], {dateStyle: "medium", timeStyle: "short"})])
-        tr.insertCell().textContent = t;
-      return tr;
-    }));
-    if (!files.length) $("list").insertRow().insertCell().textContent = "No G-code files yet";
-  } catch (e) {
-    $("list").replaceChildren();
-    $("list").insertRow().insertCell().textContent = "Can't reach the Pi. Reload the page to try again.";
-  }
-}
-
-function put(file, replace, line) {
-  return new Promise(done => {
-    const x = new XMLHttpRequest();
-    x.open("PUT", "/api/files/" + encodeURIComponent(file.name) + (replace ? "?replace=1" : ""));
-    x.upload.onprogress = e => {
-      if (e.lengthComputable) line.textContent = file.name + ": " + Math.floor(100 * e.loaded / e.total) + "%";
-    };
-    x.onload = () => {
-      let m = "";
-      try { m = JSON.parse(x.responseText).message; } catch (e) {}
-      done([x.status, m || "error " + x.status]);
-    };
-    x.onerror = () => done([0, "the connection to the Pi was lost, so the file was not saved"]);
-    x.send(file);
-  });
-}
-
-async function send(file) {
-  const line = document.createElement("div");
-  line.textContent = file.name + ": waiting";
-  $("log").append(line);
-  await list();
-  let replace = false, st = 409, msg = "";
-  while (st === 409) {
-    if (names.has(file.name) && !replace) {
-      if (!confirm(file.name + " is already on the Pi. Replace it?")) {
-        line.textContent = file.name + ": not sent, the one on the Pi was kept";
-        return;
-      }
-      replace = true;
-    }
-    [st, msg] = await put(file, replace, line);
-    if (st === 409) {
-      if (replace) break;
-      names.add(file.name);
-    }
-  }
-  line.className = st === 200 ? "ok" : "err";
-  line.textContent = file.name + ": " + msg;
-  await list();
-}
-
-function add(files) { for (const f of [...files]) queue = queue.then(() => send(f)); }
-$("pick").onchange = e => { add(e.target.files); e.target.value = ""; };
-addEventListener("dragover", e => { e.preventDefault(); $("drop").classList.add("over"); });
-addEventListener("dragleave", e => { if (!e.relatedTarget) $("drop").classList.remove("over"); });
-addEventListener("drop", e => { e.preventDefault(); $("drop").classList.remove("over"); add(e.dataTransfer.files); });
-list();
-</script></body></html>""".replace("@EXTS@", ",".join(EXTS))
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "index.html"), encoding="utf-8") as _f:
+    PAGE = _f.read().replace("@EXTS@", ",".join(EXTS))
 
 
 class Refused(Exception):
@@ -216,8 +126,9 @@ class _Body:
 
 
 class FileServer:
-    def __init__(self, root, port=80, host="", on_file=None):
-        """on_file(path) is called from a server thread after each upload."""
+    def __init__(self, root, port=80, host="", on_file=None, status=None):
+        """on_file(path) is called from a server thread after each upload; status() returns what
+        /api/status answers."""
         self.port = port
         self.error = ""
         self.httpd = None
@@ -247,6 +158,8 @@ class FileServer:
                 path = self.path.split("?")[0]
                 if path in ("/", "/index.html"):
                     self._reply(200, PAGE.encode(), "text/html; charset=utf-8")
+                elif path == "/api/status" and status is not None:
+                    self._reply(200, json.dumps(status()).encode())
                 elif path == "/api/files":
                     self._reply(200, json.dumps(list_files(root)).encode())
                 else:
@@ -306,7 +219,8 @@ def start_files(app):
     port = app.cfg.getint("web", "port")
     if not port:
         return None
-    srv = FileServer(os.path.expanduser(app.cfg.get("files", "dir")), port, on_file=app.uploads.append)
+    srv = FileServer(os.path.expanduser(app.cfg.get("files", "dir")), port, on_file=app.uploads.append,
+                     status=lambda: status(app))
     if srv.error:
         app.grbl.set_msg(srv.error, True)
         return None

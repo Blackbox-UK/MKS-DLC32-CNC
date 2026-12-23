@@ -46,6 +46,7 @@ def status(app):
             "elapsed": _r(j.elapsed, 1),
             "remaining": _r(j.remaining, 1) if running else (0.0 if j.state == PiJob.DONE else None),
             "errors": j.errors,
+            "error": j.error_msg,
             "peer": None,
         }
     elif g.sd_running:
@@ -55,13 +56,13 @@ def status(app):
             "source": "dlc32-sd", "state": "paused" if hold else "running", "file": g.sd_file.lstrip("/").split("/")[-1],
             "line": g.sd_line or None, "lines": None, "text": g.sd_line_text or "", "pct": _r(pct, 1),
             "elapsed": _r(el, 1), "remaining": _r(el * (100 - pct) / pct, 1) if pct > 1 else None,
-            "errors": 0, "peer": None,
+            "errors": 0, "error": "", "peer": None,
         }
     elif rm is not None and (rm.streaming or g.state in (G.ST_RUN, G.ST_HOLD)):
         el = (time.monotonic() - rm.stream_start) if rm.stream_start else 0.0
         job = {
             "source": "pc", "state": "paused" if hold else "running", "file": "", "line": None, "lines": None,
-            "text": rm.last_line, "pct": None, "elapsed": _r(el, 1), "remaining": None, "errors": rm.errors,
+            "text": rm.last_line, "pct": None, "elapsed": _r(el, 1), "remaining": None, "errors": rm.errors, "error": "",
             "peer": rm.peer,
         }
     cam_srv = getattr(app, "camera_server", None)
