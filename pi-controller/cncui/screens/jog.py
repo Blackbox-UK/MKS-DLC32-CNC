@@ -15,6 +15,15 @@ X0 = 16
 ZX = X0 + 3 * (PAD + GAP) + 12
 ROW_Y = PAD_Y + 3 * (PAD + GAP) + 4
 ROW_H = 92
+OLD_FEEDS = [300, 1000, 2500]  # the default up to 0.5.0, which Setup saved into every cncui.ini
+MAX_RATE = (1000.0, 1000.0, 600.0)  # until the controller's $110-$112 are known
+
+
+def auto_feeds(limit):
+    """Two jog speeds below limit (the slower of X and Y), and None = each axis at its own top speed."""
+    mid = max(10, int(limit / 2) // 50 * 50 or int(limit / 2))
+    low = 300 if mid > 300 else max(5, int(mid * 0.6))
+    return [low, mid, None]
 
 
 class JogScreen(Screen):
@@ -24,7 +33,9 @@ class JogScreen(Screen):
         super().__init__(app)
         cfg = app.cfg
         self.steps = [float(s) for s in cfg.get("jog", "steps").split(",") if s.strip()]
-        self.feeds = [int(float(s)) for s in cfg.get("jog", "feeds").split(",") if s.strip()]
+        feeds = cfg.get("jog", "feeds").strip().lower()
+        fixed = [] if feeds == "auto" else [int(float(s)) for s in feeds.split(",") if s.strip()]
+        self.fixed_feeds = None if fixed in ([], OLD_FEEDS) else fixed
         self.z_feed_max = cfg.getfloat("jog", "z_feed_max")
         # the bed moves in Y, not the tool: down = bed towards the operator = Y+
         self.y_up = -1 if cfg.getboolean("jog", "y_follows_bed") else 1
@@ -35,9 +46,26 @@ class JogScreen(Screen):
         self.jogging = False
 
     # ---------------------------------------------------------------- commands
+    def max_rate(self, axis):
+        """The axis's top speed in mm/min, as set in the controller."""
+        rate = self.grbl.setting_float(110 + axis, 0.0)
+        if rate <= 0:
+            rate = MAX_RATE[axis]
+        return min(rate, self.z_feed_max) if axis == 2 else rate
+
+    @property
+    def feeds(self):
+        """Speed buttons in mm/min; None = Max."""
+        return self.fixed_feeds or auto_feeds(min(self.max_rate(0), self.max_rate(1)))
+
     def feed_for(self, axis):
-        f = self.feeds[self.feed_i]
-        return min(f, self.z_feed_max) if axis == 2 else f
+        f, top = self.feeds[self.feed_i], self.max_rate(axis)
+        return fmt(top if f is None else min(f, top), 0)
+
+    def speed_text(self):
+        """What the selected speed really is on each axis."""
+        x, y, z = (self.feed_for(a) for a in range(3))
+        return f"{x} mm/min" if x == y == z else f"X {x}, Y {y}, Z {z} mm/min"
 
     def jog_step(self, axis, sign, step=None):
         d = (step or self.steps[self.step_i]) * sign
@@ -155,10 +183,12 @@ class JogScreen(Screen):
         ui.add("hold", (M + (n - 1) * (bw + GAP), y, bw, ROW_H), "Hold", sub="to jog", selected=self.hold_mode,
                size=30, on_click=self._set_hold)
         y += ROW_H + GAP
-        n = len(self.feeds)
+        feeds = self.feeds
+        n = len(feeds)
         bw = (W - 2 * M - (n - 1) * GAP) // n
-        for i, f in enumerate(self.feeds):
-            ui.add(f"feed{i}", (M + i * (bw + GAP), y, bw, ROW_H), str(f), sub="mm/min", selected=i == self.feed_i,
+        for i, f in enumerate(feeds):
+            ui.add(f"feed{i}", (M + i * (bw + GAP), y, bw, ROW_H), "Max" if f is None else str(f),
+                   sub="each axis" if f is None else "mm/min", selected=i == self.feed_i,
                    size=34, on_click=lambda i=i: setattr(self, "feed_i", i))
         y += ROW_H + GAP
         ok = g.connected and g.state in (G.ST_IDLE, G.ST_ALARM)
@@ -170,10 +200,11 @@ class JogScreen(Screen):
         info = pygame.Rect(M, y, W - 2 * M, 1156 - y)
         gfx.inset(c, info, gfx.PANEL)
         if self.hold_mode:
-            t = f"Hold an arrow to jog at {self.feeds[self.feed_i]} mm/min; let go to stop."
+            t = "Hold an arrow to jog, let go to stop."
         else:
-            t = f"Each tap moves {self.steps[self.step_i]:g} mm at {self.feeds[self.feed_i]} mm/min."
-        gfx.text(c, t, 22, gfx.DIM, info.x + 18, info.y, w=info.w - 36, h=info.h)
+            t = f"Each tap moves {self.steps[self.step_i]:g} mm."
+        for i, s in enumerate((t, f"Speed: {self.speed_text()}")):
+            gfx.text(c, s, 22, gfx.DIM, info.x + 18, info.y + 18 + i * 36, w=info.w - 36, h=36)
 
     def _set_step(self, i):
         self.step_i = i

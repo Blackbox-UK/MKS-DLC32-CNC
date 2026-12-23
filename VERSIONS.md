@@ -32,6 +32,7 @@ it also reports only `2022042101`.
 
 | Version | Commit | What changed |
 |---|---|---|
+| 0.5.1 | not tagged yet | Jog speed buttons follow the controller's limits (`$110`-`$112`), so each one is a different speed on X and Y |
 | 0.5.0 | not tagged yet | Y jog arrows follow the bed: down brings it towards the operator (Y+), up sends it back (Y-) |
 | 0.4.1 | not tagged yet | Probe search is shortened to the Z travel left, so it no longer trips the soft limit alarm |
 | 0.4.0 | not tagged yet | Screen saver after 10 idle minutes, screen off after 30 (both set on Setup). Replaces the dimming |
