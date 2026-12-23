@@ -4,7 +4,8 @@ The UI thread reads the public fields (plain Python values, replaced as a whole,
 reader never sees a half-written value) and calls send() / realtime() / start_job() /
 stop_job(). Everything that touches the link happens in the Grbl thread.
 
-Streaming from the Pi uses Grbl's character-counting protocol: lines are sent while the
+A job is copied to the SD card in the DLC32 and run from there if it has one (PiJob.card).
+Otherwise it is streamed: streaming uses Grbl's character-counting protocol: lines are sent while the
 bytes not yet acknowledged fit in the controller's receive buffer.
 """
 import collections
@@ -90,7 +91,7 @@ _READ_ONLY = ("$$", "$I", "$G", "$#", "$N", "$")
 
 
 class PiJob:
-    """State of a job streamed from the Pi."""
+    """State of a job started from the Pi: streamed, or run from the DLC32's SD card."""
 
     IDLE, RUNNING, PAUSED, STOPPING, DONE, ABORTED = "idle", "running", "paused", "stopping", "done", "aborted"
 
@@ -111,6 +112,10 @@ class PiJob:
         self.rewind_at = None   # last answer while going back to `accepted`
         self.wait_from = 0.0    # last answer, or last time we asked
         self.resent = 0         # damaged or lost lines
+        # From the DLC32's SD card: "copy" while the lines go there, then "run". None: streamed.
+        # While it runs, `sent` and `acked` are the lines the DLC32 says it has taken.
+        self.card = None
+        self.card_missing = 0   # status reports in a row that didn't mention the job
         self.started = time.monotonic()
         self.ended = None
 
@@ -120,8 +125,10 @@ class PiJob:
 
     @property
     def progress(self):
-        """0..1, by estimated machine time of the executing line."""
+        """0..1, by estimated machine time of the executing line. While copying: how much is copied."""
         j = self.job
+        if self.copying:
+            return min(1.0, self.accepted / j.total) if j.total else 0.0
         if self.state == PiJob.DONE:
             return 1.0
         if not j.total:
@@ -143,6 +150,10 @@ class PiJob:
             ratio = max(0.5, min(3.0, self.elapsed / done_t))
             left *= ratio
         return left
+
+    @property
+    def copying(self):
+        return self.card == "copy"
 
     @property
     def active(self):
@@ -191,6 +202,9 @@ class Grbl:
         self._last_poll = 0.0
         self._last_rx = 0.0
         self._stop_pending_at = None
+        self._hold_sent_at = 0.0
+        self._reset_sent_at = 0.0
+        self.use_card = True
         self._scan_n = []
         self._after_connect = False
         # Emergency stop: None, "active", or "released" (button out, not reset on the screen yet).
@@ -240,6 +254,7 @@ class Grbl:
         self.sd_started = None
         self.version = ""
         self.alarm_code = None   # code of the last ALARM:n line
+        self.card = None    # (lines taken, lines, state, error) from |Job:, a job on the DLC32's SD card
         self.settings = {}
         self.settings_seq = 0
         self.modal = ""
@@ -283,6 +298,11 @@ class Grbl:
     @property
     def job_active(self):
         return self.sd_running or (self.job is not None and self.job.active) or self.state in (ST_RUN, ST_HOLD)
+
+    @property
+    def card_busy(self):
+        """The DLC32 is copying, running or holding a job on its SD card, and takes no other lines."""
+        return self.card is not None and self.card[2] in "SRE"
 
     @property
     def can_move(self):
@@ -329,7 +349,7 @@ class Grbl:
             if not quiet:
                 self.set_msg("Reset the E-stop first", True)
             return False
-        if self.job is not None and self.job.active:
+        if (self.job is not None and self.job.active) or self.card_busy:
             if not quiet:
                 self.set_msg("Job running: wait or stop it first", True)
             return False
@@ -422,7 +442,7 @@ class Grbl:
         """A command line from the PC. Answered through the bridge when the controller replies."""
         if not self.connected:
             return "error:9"
-        if self.job is not None and self.job.active:
+        if (self.job is not None and self.job.active) or self.card_busy:
             return "error:8"  # the Pi is running a job itself
         if self.estop is not None and line.strip() not in _READ_ONLY:
             return "error:9"  # not until the E-stop is reset on the screen
@@ -472,11 +492,13 @@ class Grbl:
             self._cmdq.clear()
             j = PiJob(job)
             j.link = "start" if linkcheck.supported(self.version) else None
+            if self.use_card and linkcheck.card_supported(self.version):
+                j.card = "copy"
             self.job = j
         self._log(LOG_INFO, f"Job started: {job.name} ({job.total} lines)")
         if j.link is None:
             self._log(LOG_INFO, "This controller can't check lines for damage")
-        self.set_msg(f"Running {job.name}")
+        self.set_msg(f"Copying {job.name} to the DLC32" if j.card else f"Running {job.name}")
         return True
 
     def resume_job(self):
@@ -494,7 +516,7 @@ class Grbl:
         if self.job is not None and self.job.active:
             self.job.state = PiJob.STOPPING
         self.realtime(RT_HOLD)
-        self._stop_pending_at = time.monotonic()
+        self._stop_pending_at = self._hold_sent_at = time.monotonic()
         self._changed()
 
     def dismiss_job(self):
@@ -549,9 +571,12 @@ class Grbl:
     def _write_rt(self, byte):
         """A real-time command. While lines are checked the controller takes one inside a line for
         noise, so end the line first in case its own end was damaged."""
-        if byte in (RT_HOLD, RT_RESUME, RT_RESET) and self.job is not None and self.job.active and self.job.link:
-            byte = b"\n" + byte
-        self._write(byte)
+        j = self.job
+        ours = j is not None and j.active
+        start = b"\n" if byte in (RT_HOLD, RT_RESUME, RT_RESET) and ((ours and j.link) or self.card_busy) else b""
+        if byte != RT_HOLD and ((ours and j.card == "run") or self.card_busy):
+            byte *= 2  # the DLC32 ignores a single one then: it could be noise
+        self._write(start + byte)
 
     def _link_opened(self):
         self.reset_state_keep_log()
@@ -609,10 +634,14 @@ class Grbl:
 
         # stop sequence: reset once at rest
         if self._stop_pending_at is not None:
+            if self.state == ST_RUN and now - self._hold_sent_at > 0.6:
+                self._hold_sent_at = now  # still moving: the hold got lost
+                self._write_rt(RT_HOLD)
             rested = self.state_text.startswith("Hold:0") or self.state in (ST_IDLE, ST_ALARM, ST_UNKNOWN)
             if rested or now - self._stop_pending_at > 5.0:
                 self._stop_pending_at = None
                 self._write_rt(RT_RESET)
+                self._reset_sent_at = now
                 self._log(LOG_TX, "[reset]")
                 with self._lock:
                     self._cmdq.clear()
@@ -644,7 +673,7 @@ class Grbl:
         # UI commands go one at a time (wait for ok), and never while a job is streaming
         if self._inflight or not self._cmdq:
             return
-        if self.job is not None and self.job.active:
+        if (self.job is not None and self.job.active) or self.card_busy:
             return
         with self._lock:
             line = self._cmdq.popleft()
@@ -684,7 +713,7 @@ class Grbl:
 
     def _send_job_lines(self):
         j = self.job
-        if j is None or j.state != PiJob.RUNNING:
+        if j is None or j.state != PiJob.RUNNING or j.card == "run":
             return
         if j.link:
             self._send_checked_lines(j)
@@ -707,22 +736,21 @@ class Grbl:
     # ---- job lines with a counter and checksum (linkcheck.py). Line i has counter i + 1.
     LINK_WAIT = 2.0    # no answer for this long: ask where the controller is
     LINK_TRIES = 20
+    COPY_WAIT = 4.0    # for the answer to a new copy: the DLC32 looks for its card first
     LINK_QUIET = 0.15  # after a damaged line: long enough for the lines already sent to be refused
 
     def _send_checked_lines(self, j):
         now = time.monotonic()
         if j.link == "start":
-            if self._inflight and (self._inflight[0][1] != "link" or now - j.wait_from < 1.0):
+            if self._inflight and (self._inflight[0][1] != "link" or 
+                                   now - j.wait_from < (self.COPY_WAIT if j.copying else 1.0)):
                 return
             self._inflight.clear()
             j.link_tries += 1
-            if j.link_tries > self.LINK_TRIES:
-                j.state = PiJob.ABORTED
-                j.ended = now
-                j.error_msg = "Not started: the wire to the controller is too noisy"
-                self.set_msg(j.error_msg, True)
+            if j.link_tries > (self.LINK_TRIES // 4 if j.copying else self.LINK_TRIES):
+                self._not_started(j, "the wire to the controller is too noisy")
                 return
-            data = linkcheck.frame(linkcheck.START, 0)
+            data = linkcheck.frame(linkcheck.COPY if j.copying else linkcheck.START, 0)
             self._write(data)
             self._inflight.append((len(data), "link", None))
             j.wait_from = now
@@ -741,6 +769,9 @@ class Grbl:
             self._write(b"\n")
             j.query = j.sent
             j.wait_from = now + 3.0
+        if j.link_tries > self.LINK_TRIES and j.copying:
+            self._not_started(j, "the wire to the controller is too noisy")
+            return
         if j.link_tries > self.LINK_TRIES:
             j.state = PiJob.PAUSED
             j.error_msg = "The wire to the controller is too noisy"
@@ -752,7 +783,7 @@ class Grbl:
         used = sum(n for n, _, _ in self._inflight)
         burst = 0
         while j.sent <= len(lines) and burst < 50:
-            text = lines[j.sent] if j.sent < len(lines) else linkcheck.STOP
+            text = lines[j.sent] if j.sent < len(lines) else (linkcheck.RUN if j.copying else linkcheck.STOP)
             data = linkcheck.frame(text, j.sent + 1)
             if self._inflight and used + len(data) > self.rx_buffer:
                 break
@@ -765,16 +796,40 @@ class Grbl:
             j.sent += 1
             burst += 1
 
+    def _not_started(self, j, why):
+        """Give up copying a job. Nothing has moved, and a reset makes the DLC32 forget the copy."""
+        j.state = PiJob.ABORTED
+        j.ended = time.monotonic()
+        j.error_msg = "Not started: " + why
+        self._log(LOG_ERR, j.error_msg)
+        self.set_msg(j.error_msg, True)
+        self._inflight.clear()
+        if j.copying:
+            self._write(b"\n" + RT_RESET)
+            self._reset_sent_at = j.ended
+
+    def _card_runs(self, j):
+        """The whole job is on the card and the DLC32 has started it."""
+        j.card = "run"
+        j.sent = j.acked = 0
+        j.started = time.monotonic()
+        self._inflight.clear()
+        self._log(LOG_INFO, "Copied and checked: running from the DLC32's SD card" +
+                  (f" ({j.resent} damaged lines sent again)" if j.resent else ""))
+        self.set_msg(f"Running {j.job.name}")
+
     def _link_reply(self, damaged, counter):
         """[RESEND:hh] or [LINE:hh]: the controller has taken every line before counter hh."""
         j = self.job
-        if j is None or j.link != "run" or j.state != PiJob.RUNNING:
+        if j is None or j.link != "run" or j.state != PiJob.RUNNING or j.card == "run":
             return
         now = time.monotonic()
         n = j.accepted + ((counter - j.accepted - 1) & 0xFF)
         if n > j.sent:
             return  # can't be: the answer itself was damaged
         self._accepted(j, n)
+        if j.card == "run":
+            return
         while self._inflight and self._inflight[0][2] < n:
             self._inflight.popleft()
         if not damaged:
@@ -793,8 +848,12 @@ class Grbl:
         if n > j.accepted:
             j.accepted = n
             j.link_tries = 0
-        j.acked = max(j.acked, min(n, j.job.total))
         j.wait_from = time.monotonic()
+        if not j.copying:
+            j.acked = max(j.acked, min(n, j.job.total))
+        elif n > j.job.total:
+            self._card_runs(j)
+            return
         if j.rewind_at is not None:
             j.rewind_at = j.wait_from
 
@@ -934,9 +993,19 @@ class Grbl:
             return
         _, tag, ref = self._inflight.popleft()
         if tag == "link":
-            if code is None and self.job is not None:
-                self.job.link = "run"
-                self.job.link_tries = 0
+            j = self.job
+            if j is None:
+                return
+            if code is None:
+                j.link = "run"
+                j.link_tries = 0
+            elif j.copying and code == 60:
+                j.card = None
+                j.link_tries = 0
+                self._log(LOG_INFO, "No SD card in the DLC32: sending the job line by line")
+                self.set_msg(f"No SD card: running {j.job.name} from the Pi")
+            elif j.copying and code in (8, 66, 67, 140):
+                self._not_started(j, error_text(code))
             return
         if tag == "remote":
             self._to_pc("ok" if code is None else f"error:{code}")
@@ -959,7 +1028,10 @@ class Grbl:
             return
         if tag == "job":
             j = self.job
-            if j is not None:
+            if j is not None and j.copying and code is not None:
+                if j.state == PiJob.RUNNING:
+                    self._not_started(j, "the SD card in the DLC32 failed" if code in (61, 66) else error_text(code))
+            elif j is not None:
                 self._accepted(j, ref + 1)
                 if j.link and j.state == PiJob.PAUSED:
                     return
@@ -1005,7 +1077,7 @@ class Grbl:
         fields = body.split("|")
         self.state_text = fields[0]
         self.state = _STATES.get(fields[0].split(":")[0], ST_UNKNOWN)
-        estop = None
+        estop = card = None
         have_m = have_w = have_sd = have_a = have_ov = have_ln = have_pn = False
         mpos = wpos = None
         for f in fields[1:]:
@@ -1041,6 +1113,9 @@ class Grbl:
                 have_a = True
             elif f.startswith("ES:"):
                 estop = f[3:]
+            elif f.startswith("Job:"):
+                m = re.fullmatch(r"(\d+),(\d+),([SRDE])(\d*)", f[4:])
+                card = (int(m[1]), int(m[2]), m[3], int(m[4] or 0)) if m else self.card
             elif f.startswith("SDLn:"):
                 rest = f[5:]
                 num, _, text = rest.partition(":")
@@ -1064,6 +1139,7 @@ class Grbl:
         elif have_w:
             self.wpos = tuple(wpos[:3])
             self.mpos = tuple(wpos[i] + self.wco[i] for i in range(3))
+        self.card = card
         self._estop_status(estop)
         if not have_pn:
             self.pins = ""
@@ -1072,6 +1148,17 @@ class Grbl:
             self.spindle_on = self.spindle_ccw = self.flood = self.mist = False
         if not have_ln:
             self.sd_line, self.sd_line_text = 0, ""
+        j = self.job
+        if self.card_busy and not (j is not None and j.active):
+            if j is not None and j.card and time.monotonic() - self._reset_sent_at > 1.0:
+                # this job has ended here, so it must end there too: the reset got lost
+                if self._stop_pending_at is None:
+                    self.stop_job()
+            # this program was restarted in the middle of it
+            have_sd = True
+            self.sd_file = "Program on the DLC32's card"
+            self.sd_line = self.card[0]
+            self.sd_pct = 100.0 * self.card[0] / max(1, self.card[1])
         if have_sd and not self.sd_running:
             self.sd_started = time.monotonic()
         self.sd_running = have_sd
@@ -1083,7 +1170,11 @@ class Grbl:
         j = self.job
         if j is None:
             return
-        if j.state in (PiJob.RUNNING, PiJob.PAUSED):
+        if j.card == "run" and j.state in (PiJob.RUNNING, PiJob.PAUSED):
+            self._follow_card(j)
+        elif j.copying and j.active and self.card is not None and self.card[2] == "R":
+            self._card_runs(j)
+        if j.state in (PiJob.RUNNING, PiJob.PAUSED) and not j.copying:
             job = j.job
             # follow the tool along the toolpath to find the line being executed
             lo = job.seg_end[j.exec_line - 1] if j.exec_line > 0 else 0
@@ -1101,7 +1192,12 @@ class Grbl:
                 j.exec_line = max(j.exec_line, bisect.bisect_right(job.seg_end, best))
             elif self.state == ST_IDLE and j.acked >= j.sent:
                 j.exec_line = j.acked
-            if j.acked >= job.total and (not j.link or j.sent > job.total) and self.state == ST_IDLE and not self._inflight:
+            if j.card:
+                done = self.card is not None and self.card[2] == "D" and self.state == ST_IDLE
+            else:
+                done = j.acked >= job.total and (not j.link or j.sent > job.total) and self.state == ST_IDLE \
+                    and not self._inflight
+            if done:
                 j.state = PiJob.DONE
                 j.exec_line = job.total
                 j.ended = time.monotonic()
@@ -1110,6 +1206,28 @@ class Grbl:
                 self.set_msg(f"Job finished in {_dur(j.elapsed)}")
                 with self._lock:
                     self._cmdq.append("$G")
+
+    def _follow_card(self, j):
+        """What the last status report says about the job the DLC32 is running from its card."""
+        if self.card is None:
+            j.card_missing += 1
+            if j.card_missing >= 3:
+                j.state = PiJob.ABORTED
+                j.ended = time.monotonic()
+                j.error_msg = j.error_msg or "The controller ended the job"
+                self.set_msg(j.error_msg, True)
+            return
+        j.card_missing = 0
+        n, _, state, code = self.card
+        j.sent = j.acked = min(n, j.job.total)
+        if state == "E" and j.state == PiJob.RUNNING:
+            i = max(0, j.acked - 1)
+            j.state = PiJob.PAUSED  # the DLC32 has put the machine on hold itself
+            j.errors += 1
+            src = j.job.src_line[i]
+            j.error_msg = f"Line {src}: error {code}: {error_text(code)}"
+            self._log(LOG_ERR, f"line {src}: {j.job.lines[i]}")
+            self.set_msg(j.error_msg, True)
 
     def _parse_net(self, body):
         body = body.rstrip("]")

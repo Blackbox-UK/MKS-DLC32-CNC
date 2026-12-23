@@ -83,6 +83,9 @@ class SimGrbl:
         self.off = False
         self.noise = None  # function(bytes) -> bytes: damage on the wire to the controller, for tests
         self.link = None  # Receiver: like DLC32 1.1.5, which checks job lines for damage
+        self.card = None      # with link: True = an SD card is fitted (DLC32 1.2.0), False = not, None = 1.1.5
+        self.card_job = None  # dict(lines, n, state, err)
+        self.card_bad = None  # error the card gives at the end of a copy, for tests
         self.es = None  # E-stop: None, "1" button in, "0" released but not reset
         self.surface_mz = -38.0  # probe plate top, machine Z
         self._reset_machine(cold=True)
@@ -102,7 +105,10 @@ class SimGrbl:
         self.interp = Interpreter()
         self.interp.pos = self._wpos()
         if self.link:
-            self.link.active = False
+            self.link.stop()
+        self.card_job = None
+        self.first_rt = (0, 0.0)
+        self.asked = time.monotonic()
         self.held_rt = None   # (byte, time): a real-time command inside a checked line
         self.checker = LineChecker()  # rejects bad lines like the firmware
         self.feed_mode_rate = 0.0
@@ -168,6 +174,13 @@ class SimGrbl:
             if self.noise:
                 data = self.noise(data)
             for b in data:
+                if b == 0x3F:
+                    self.asked = time.monotonic()
+                elif self.card_job and self.card_job["state"] in "RE" and (b in (0x7E, 0x18) or b >= 0x80):
+                    first, self.first_rt = self.first_rt, (b, time.monotonic())
+                    if first[0] != b or time.monotonic() - first[1] > 0.1:
+                        continue  # a single one could be noise
+                    self.first_rt = (0, 0.0)
                 if self.link and self.link.active and b != 0x3F:
                     if b in (0x21, 0x7E, 0x18) or b >= 0x80:
                         if self.rx:
@@ -239,7 +252,7 @@ class SimGrbl:
         end = time.monotonic() + timeout
         while True:
             with self.lock:
-                if self.held_rt and time.monotonic() - self.held_rt[1] > 0.01:
+                if self.held_rt and time.monotonic() - self.held_rt[1] > 0.025:
                     b, self.held_rt = self.held_rt[0], None
                     self._byte(b)
                 if not self.off:
@@ -279,6 +292,9 @@ class SimGrbl:
             if self.sd["idx"] > 0:
                 n = self.sd["idx"]
                 parts.append(f"SDLn:{n}:{self.sd['lines'][n - 1][:32]}")
+        if self.card_job:
+            k = self.card_job
+            parts.append(f"Job:{k['n']},{len(k['lines'])},{k['state']}{k['err'] or ''}")
         if self.es is not None:
             parts.append("ES:" + self.es)
         self.out.append("<" + "|".join(parts) + ">")
@@ -302,6 +318,9 @@ class SimGrbl:
                 if action == "ok":
                     self._ok()
                     continue
+                if action in ("copy", "store", "start"):
+                    self._card_line(action, line)
+                    continue
                 if action == "refuse":
                     self._err(self.link.error)
                     continue
@@ -312,6 +331,50 @@ class SimGrbl:
                     self.link.error = int(err[6:])
                 continue
             self._command(line.strip())
+
+    def _card_line(self, action, line):
+        err = None
+        if action == "copy":
+            err = 60 if not self.card else 8 if self.state != "Idle" else None
+            if err:
+                self.link.stop()
+            else:
+                self.card_job = {"lines": [], "n": 0, "state": "S", "err": 0}
+        elif action == "store":
+            self.card_job["lines"].append(line)
+        elif self.card_bad:
+            err = self.link.error = self.card_bad
+            self.card_job = None
+        else:
+            self.link.locked = True
+            self.card_job["state"] = "R"
+            self.asked = time.monotonic()
+        if err:
+            self._err(err)
+        else:
+            self._ok()
+
+    def _card_run(self):
+        """Take lines from the card, like card_job_run_line() in the firmware."""
+        k = self.card_job
+        if time.monotonic() - self.asked > 3.0 and self.state == "Run":
+            self._byte(0x21)
+            self.out.append("[MSG:No contact with the screen: job on hold]")
+            return
+        while k["n"] < len(k["lines"]) and len(self.moves) < self.PLAN:
+            k["n"] += 1
+            n_out = len(self.out)
+            self._command(k["lines"][k["n"] - 1])
+            answers = [self.out.pop() for _ in range(len(self.out) - n_out)]
+            err = next((x for x in answers if x.startswith("error:")), None)
+            if err:
+                k["state"], k["err"] = "E", int(err[6:])
+                self.link.stop()
+                self.hold, self.hold_t, self.state = "decel", time.monotonic(), "Hold"
+                return
+        if k["n"] >= len(k["lines"]) and not self.moves and not self.cur:
+            k["state"] = "D"
+            self.link.stop()
 
     def _ok(self):
         self.out.append("ok")
@@ -428,7 +491,8 @@ class SimGrbl:
                 self.out.append(f"${k}={self.settings[k]}")
             self._ok()
         elif u == "$I":
-            self.out.append("[VER:1.1.2022042101-v1.1.5:]" if self.link else "[VER:1.3a.20220421:]")
+            self.out.append(("[VER:1.1.2022042101-v1.1.5:]" if self.card is None else
+                             "[VER:1.1.2022042101-v1.2.0:]") if self.link else "[VER:1.3a.20220421:]")
             self.out.append("[OPTIONS:V,15,128]")
             self._ok()
         elif u == "$G":
@@ -583,6 +647,10 @@ class SimGrbl:
             return
         if self.hold:
             return
+        if self.card_job and self.card_job["state"] == "R":
+            self._card_run()
+            if self.hold:
+                return
         if self.sd and len(self.moves) < 4:
             # feed SD lines into the planner
             sd = self.sd
