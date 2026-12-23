@@ -68,7 +68,8 @@ void mc_override_ctrl_update(uint8_t override_state);
 void mc_parking_motion(float* parking_target, plan_line_data_t* pl_data);
 
 // Performs system reset. If in motion state, kills all motion and sets system alarm.
-void mc_reset();
+// cause: the alarm to raise. Without one, a reset during motion raises AbortCycle (or HomingFailReset).
+void mc_reset(ExecAlarm cause = ExecAlarm::None);
 
 enum class SquaringMode : uint8_t {
     Dual,  // both motors run

@@ -19,6 +19,7 @@ pull request.
 
 | Version | Commit | What changed |
 |---|---|---|
+| 1.1.4 | not tagged yet | A limit switch trip is no longer reported as alarm 3, alarms name their cause, and brief noise on a limit switch wire is ignored |
 | 1.1.3 | not tagged yet | Spindle speed follows `$30` (S1000 and above used to be full power), and a stop during speed-up holds |
 | 1.1.2 | not tagged yet | A late jog stop no longer leaves the controller in Idle ignoring every command |
 | 1.1.1 | not tagged yet | Hard and soft limit alarms no longer lock the controller up until it is power-cycled |
