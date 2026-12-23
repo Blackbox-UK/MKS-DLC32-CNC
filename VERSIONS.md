@@ -19,6 +19,7 @@ pull request.
 
 | Version | Commit | What changed |
 |---|---|---|
+| 1.1.6 | not tagged yet | Waits 25 ms instead of 10 before acting on a stop or hold character in the middle of a job line, because the serial driver can pass on the rest of the line 10.4 ms later |
 | 1.1.5 | not tagged yet | Job lines from the Pi carry a checksum: damaged ones are refused and asked for again, and nothing runs after a rejected line (`LinkCheck.h`). Needs Pi 0.5.4, works as before with older ones |
 | 1.1.4 | not tagged yet | A limit switch trip is no longer reported as alarm 3, alarms name their cause, and brief noise on a limit switch wire is ignored |
 | 1.1.3 | not tagged yet | Spindle speed follows `$30` (S1000 and above used to be full power), and a stop during speed-up holds |

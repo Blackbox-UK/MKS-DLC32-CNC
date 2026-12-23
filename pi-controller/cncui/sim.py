@@ -239,7 +239,7 @@ class SimGrbl:
         end = time.monotonic() + timeout
         while True:
             with self.lock:
-                if self.held_rt and time.monotonic() - self.held_rt[1] > 0.01:
+                if self.held_rt and time.monotonic() - self.held_rt[1] > 0.025:
                     b, self.held_rt = self.held_rt[0], None
                     self._byte(b)
                 if not self.off:

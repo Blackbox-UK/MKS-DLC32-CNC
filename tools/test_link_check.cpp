@@ -48,11 +48,11 @@ int main() {
     NoiseFilter f;
     assert(f.command('!', 0));  // between lines
     f.text('G');
-    assert(!f.command(0x18, 100) && f.due(105) == -1);
+    assert(!f.command(0x18, 100) && f.due(112) == -1);
     f.text('1');
     assert(f.due(200) == -1);  // the line went on: noise
     assert(!f.command('!', 300) && !f.command(0x18, 301) && !f.command('~', 302));
-    assert(f.due(311) == 0x18 && f.due(400) == -1);  // a real stop after a lost line end still works
+    assert(f.due(311) == -1 && f.due(326) == 0x18 && f.due(400) == -1);  // a real stop after a lost line end still works
     f.text('\n');
     assert(f.command(0x18, 500));
     puts("Link check: OK");
