@@ -202,14 +202,14 @@ appears on the touchscreen. Work down this list:
 | 15 | Network tab | shows the DLC32's WiFi status and nearby networks |
 | 16 | Setup | the Pi's IP address is under **System**; **Shut down** powers the Pi off cleanly |
 
-G-code files go in `/home/cnc/gcode` (copy them with `scp`, WinSCP or a USB stick). USB sticks
-appear in **Files → Pi** as "USB: …" when plugged in.
+To send a G-code file from a PC or phone, open **`http://cnc-pi.local`** in a browser (or
+`http://<Pi IP>`, the address is on the Files tab), and drop the file on the page. It then shows
+up in **Files → Pi**. The page can't start a job: that is done on the touchscreen, after you have
+checked the preview. Anyone on your network can use the page; `port = 0` under `[web]` in the
+settings file turns it off.
 
-To copy a file from the PC:
-
-```sh
-scp myjob.nc cnc@cnc-pi.local:gcode/
-```
+USB sticks appear in **Files → Pi** as "USB: …" when plugged in. The files themselves are in
+`/home/cnc/gcode`, so PSFTP, WinSCP or `scp` work too.
 
 ### Optional: rotary encoder
 

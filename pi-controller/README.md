@@ -28,6 +28,7 @@ screen are tested against a built-in simulated controller (`tests/`, `tools/scre
 | Code | console of what was sent and received, the job's current line, keyboard to send any command (with history), quick `$$ $# $G $I ?` |
 | Camera | (when a USB webcam is plugged in) live picture of the machine with X/Y/Z, the job card, pause / resume, stop and feed override under it. The same picture streams to a browser on a PC or phone at `http://<Pi IP>:8080` |
 | (all) | **Emergency stop**: a full-screen page while the DLC32 is stopped by its E-stop button, with a Reset button that works once the button is released. Also comes up when the controller stops answering. Wiring, flashing and test: [docs/ESTOP.md](docs/ESTOP.md) |
+| (all) | **Upload page**: send G-code to the Pi from a browser on a PC or phone at `http://<Pi IP>/`. The files show up under Files → Pi; jobs are still started on the touchscreen |
 | (all) | **Network bridge**: a G-code sender on a PC drives the DLC32 through the Pi over the network while the screen keeps the live readout (see below) |
 | Setup | link (direct UART, USB, WiFi, demo), probe settings (plate thickness, feed, distance, lift), brightness, screen saver and screen-off times, reset controller, controller settings, restart app, shut down the Pi, about |
 | Network | the DLC32's WiFi: status, scan, join (password on the keyboard), hotspot, off. Same `$Net/...` commands as the TFT43 |
@@ -79,8 +80,8 @@ on the DRO tab it changes the feed override by 1 %. Elsewhere it scrolls lists.
 4. Wire the DLC32 as above. The top bar turns green when Grbl answers.
 
 Logs: `journalctl -u cncui -f`. Settings: `~/.config/cncui/cncui.ini` (see
-[install/cncui.ini.example](install/cncui.ini.example)). Put G-code in `~/gcode` or on a USB
-stick.
+[install/cncui.ini.example](install/cncui.ini.example)). Send G-code from a browser at
+`http://<Pi IP>/`, or put it in `~/gcode` or on a USB stick.
 
 ## Using a PC program over the network
 
@@ -128,6 +129,8 @@ python3 tools/screenshots.py            # regenerate docs/screens
 - `cncui/bridge.py`: the network bridge (TCP server for a PC sender).
 - `cncui/status.py`: read-only JSON status for the remote monitor,
   `http://<Pi IP>:8081/api/status` (`[status] port`, 0 = off). GET only.
+- `cncui/webfiles.py`: the upload page, `http://<Pi IP>/` (`[web] port`, 0 = off). It can only list
+  the G-code folder and add to it.
 - `cncui/camera.py`: USB webcam (pygame.camera, V4L2) and its MJPEG stream on port 8080. The
   camera only runs while the Camera tab is open or a browser is watching.
 - `cncui/link.py`: GPIO UART / USB serial, WiFi telnet (port 23), or the simulator.

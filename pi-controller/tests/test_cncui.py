@@ -719,6 +719,118 @@ class StatusFeedTest(unittest.TestCase):
             g.shutdown()
 
 
+class UploadPageTest(unittest.TestCase):
+    """The web page that puts G-code on the Pi."""
+
+    def setUp(self):
+        from cncui.webfiles import FileServer
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = os.path.join(tmp.name, "gcode")
+        os.mkdir(self.dir)
+        with open(os.path.join(self.dir, ".upload-old"), "w") as f:   # left by a power cut
+            f.write("G0")
+        cfg = load_config(None)
+        cfg.set("files", "dir", self.dir)
+        self.app = App(cfg, link=SimLink(SimGrbl(speed=20.0, start_in_alarm=False)), headless=True)
+        self.app.grbl.start()
+        self.addCleanup(self.app.grbl.shutdown)
+        self.srv = FileServer(self.dir, 0, "127.0.0.1", on_file=self.app.uploads.append)
+        self.addCleanup(self.srv.close)
+        self.port = self.srv.httpd.server_address[1]
+        self.files = next(s for s in self.app.screens if s.name == "files")
+
+    def request(self, method, path, body=None, headers=None):
+        import http.client
+
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            c.request(method, path, body, headers or {})
+            r = c.getresponse()
+            return r.status, r.read()
+        finally:
+            c.close()
+
+    def put(self, name, body, query=""):
+        from urllib.parse import quote
+
+        return self.request("PUT", "/api/files/" + quote(name, safe="") + query, body)[0]
+
+    def test_upload_shows_on_the_screen(self):
+        import json
+
+        self.assertEqual(os.listdir(self.dir), [])
+        self.app.show_name("files")
+        self.assertIn(b"Send G-code", self.request("GET", "/")[1])
+        self.assertEqual(self.put("test pi\u00e8ce #1.nc", b"G21\nG1 X5 F300\n"), 200)
+        self.app.check_uploads()
+        self.assertEqual([e[1] for e in self.files.entries], ["test pi\u00e8ce #1.nc"])
+        self.assertEqual([(f["name"], f["size"]) for f in json.loads(self.request("GET", "/api/files")[1])],
+                         [("test pi\u00e8ce #1.nc", 15)])
+
+    def test_refused(self):
+        for name in ("../x.nc", "..\\x.nc", "/etc/x.nc", ".x.nc", "x.exe", "x", "", "a\nb.nc"):
+            self.assertEqual(self.put(name, b"G0"), 400, name)
+        self.assertEqual(self.put("a.nc", b"G0\0\1"), 400)
+        self.assertEqual(self.put("a.nc", b""), 400)
+        for method in ("POST", "DELETE", "OPTIONS"):
+            self.assertEqual(self.request(method, "/api/files/a.nc", b"G0")[0], 501)
+        self.assertEqual(self.request("GET", "/../../etc/passwd")[0], 404)
+        self.assertEqual(os.listdir(self.dir), [])
+        self.assertFalse(self.app.uploads)
+
+    def test_too_big_or_no_room(self):
+        from unittest import mock
+
+        with mock.patch("cncui.webfiles.MAX_SIZE", 3):
+            self.assertEqual(self.put("a.nc", b"G0 X1"), 413)
+        with mock.patch("cncui.webfiles.KEEP_FREE", 1 << 60):
+            self.assertEqual(self.put("a.nc", b"G0 X1"), 507)
+        self.assertEqual(os.listdir(self.dir), [])
+
+    def test_cut_off_upload_leaves_nothing(self):
+        import socket
+
+        with socket.create_connection(("127.0.0.1", self.port)) as s:
+            s.sendall(b"PUT /api/files/a.nc HTTP/1.1\r\nContent-Length: 1000\r\n\r\nG0 X1\n")
+            self.assertTrue(wait(lambda: os.listdir(self.dir), 3))
+        self.assertTrue(wait(lambda: not os.listdir(self.dir), 3))
+
+    def test_replaced_file_is_read_again(self):
+        self.assertEqual(self.put("a.nc", b"G1 X5 F300\n"), 200)
+        self.assertEqual(self.put("a.nc", b"G1 X9 F300\n"), 409)
+        path = os.path.join(self.dir, "a.nc")
+        self.files.select_file(path)
+        self.assertTrue(wait(lambda: self.app.loaded is not None))
+        self.assertEqual(self.app.loaded.lines, ["G1 X5 F300"])
+        self.assertEqual(self.put("a.nc", b"G1 X9 F300\n", "?replace=1"), 200)
+        self.app.check_uploads()
+        self.assertTrue(wait(lambda: self.app.loaded is not None))
+        self.assertEqual(self.app.loaded.lines, ["G1 X9 F300"])
+
+    def test_replaced_file_is_not_run_unseen(self):
+        """However it was replaced (upload page, PSFTP): the old contents never run."""
+        path = os.path.join(self.dir, "a.nc")
+        g = self.app.grbl
+        self.assertTrue(wait(lambda: g.connected and g.settings and g.can_move))
+        self.put("a.nc", b"G1 X5 F300\n")
+        self.files.select_file(path)
+        self.assertTrue(wait(lambda: self.app.loaded is not None))
+        self.files.ask_run()
+        go = self.app.overlay
+        self.assertIsNotNone(go)
+        with open(path, "w") as f:
+            f.write("G1 X123 F300\n")
+        self.app.draw()
+        b = next(b for b in self.app.ui.buttons if b.key == "cf_ok")
+        self.app.ui.touch_down(*b.rect.center)
+        self.app.ui.touch_up(*b.rect.center)
+        self.assertIsNone(g.job)
+        self.assertTrue(wait(lambda: self.app.loaded is not None))
+        self.assertEqual(self.app.loaded.lines, ["G1 X123 F300"])
+
+
 class BridgeTest(unittest.TestCase):
     """A PC sender connected over TCP streams a file through the Pi."""
 
