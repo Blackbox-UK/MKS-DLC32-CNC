@@ -32,6 +32,7 @@ it also reports only `2022042101`.
 
 | Version | Commit | What changed |
 |---|---|---|
+| 0.4.1 | not tagged yet | Probe search is shortened to the Z travel left, so it no longer trips the soft limit alarm |
 | 0.4.0 | not tagged yet | Screen saver after 10 idle minutes, screen off after 30 (both set on Setup). Replaces the dimming |
 | 0.3.1 | not tagged yet | Spindle and coolant no longer flash between on and off while running |
 | 0.3.0 | not tagged yet | Emergency stop page and reset, machine test script |

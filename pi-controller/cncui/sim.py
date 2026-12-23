@@ -318,6 +318,11 @@ class SimGrbl:
                 self._ok()
                 return
             target = self.mpos[2] + dist if "G91" in u or True else dist
+            if self.settings["20"] == "1" and target < -float(self.settings["132"]):
+                self.state = "Alarm"  # checked before the move, like the firmware
+                self.out.append("ALARM:2")
+                self._ok()
+                return
             self.probing = {"target": target, "rate": rate, "line": line}
             self.state = "Run"
             return  # "ok" when the probe finishes
