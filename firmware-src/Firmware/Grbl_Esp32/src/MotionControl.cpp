@@ -316,8 +316,7 @@ void mc_homing_cycle(uint8_t cycle_mask) {
     // TODO: Move the pin-specific LIMIT_PIN call to Limits.cpp as a function.
 #ifdef LIMITS_TWO_SWITCHES_ON_AXES
     if (limits_get_state()) {
-        mc_reset();  // Issue system reset and ensure spindle and coolant are shutdown.
-        sys_rt_exec_alarm = ExecAlarm::HardLimit;
+        mc_reset(ExecAlarm::HardLimit);  // Issue system reset and ensure spindle and coolant are shutdown.
         return;
     }
 #endif
@@ -523,10 +522,25 @@ void mc_override_ctrl_update(uint8_t override_state) {
 // is in a motion state. If so, kills the steppers and sets the system alarm to flag position
 // lost, since there was an abrupt uncontrolled deceleration. Called at an interrupt level by
 // realtime abort command and hard limits. So, keep to a minimum.
-void mc_reset() {
+void mc_reset(ExecAlarm cause) {
     grbl_msg_sendf(CLIENT_SERIAL, MsgLevel::Debug, "mc_reset()");
     // Only this function can set the system reset. Helps prevent multiple kill calls.
     if (!sys_rt_exec_state.bit.reset) {
+        // The main loop can run on the other core while this does. It acts on the alarm and the reset as soon
+        // as they are set, and changes sys.state, so look at the state first, then set the right alarm, once,
+        // before the reset. (Setting it afterwards let a limit trip be reported as AbortCycle, alarm 3.)
+        bool homing = sys.state == State::Homing;
+        bool moving = homing || sys.state == State::Cycle || sys.state == State::Jog || sys.step_control.executeHold ||
+                      sys.step_control.executeSysMotion;
+        if (cause != ExecAlarm::None) {
+            sys_rt_exec_alarm = cause;
+        } else if (homing) {
+            if (sys_rt_exec_alarm == ExecAlarm::None) {
+                sys_rt_exec_alarm = ExecAlarm::HomingFailReset;
+            }
+        } else if (moving) {
+            sys_rt_exec_alarm = ExecAlarm::AbortCycle;
+        }
         sys_rt_exec_state.bit.reset = true;
         // Kill spindle and coolant.
         spindle->stop();
@@ -547,15 +561,7 @@ void mc_reset() {
         // NOTE: If steppers are kept enabled via the step idle delay setting, this also keeps
         // the steppers enabled by avoiding the go_idle call altogether, unless the motion state is
         // violated, by which, all bets are off.
-        if ((sys.state == State::Cycle || sys.state == State::Homing || sys.state == State::Jog) ||
-            (sys.step_control.executeHold || sys.step_control.executeSysMotion)) {
-            if (sys.state == State::Homing) {
-                if (sys_rt_exec_alarm == ExecAlarm::None) {
-                    sys_rt_exec_alarm = ExecAlarm::HomingFailReset;
-                }
-            } else {
-                sys_rt_exec_alarm = ExecAlarm::AbortCycle;
-            }
+        if (moving) {
             st_go_idle();  // Force kill steppers. Position has likely been lost.
         }
         ganged_mode = SquaringMode::Dual;  // in case an error occurred during squaring
@@ -565,5 +571,7 @@ void mc_reset() {
             i2s_out_reset();
         }
 #endif
+    } else if (cause != ExecAlarm::None) {
+        sys_rt_exec_alarm = cause;  // already resetting, but this says more about why
     }
 }

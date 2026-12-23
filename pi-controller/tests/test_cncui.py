@@ -3,6 +3,7 @@
 Run:  python3 -m unittest discover -s tests   (from the pi-controller folder)
 """
 import os
+import random
 import sys
 import tempfile
 import time
@@ -14,7 +15,9 @@ os.environ["SDL_VIDEODRIVER"] = "dummy"
 
 from cncui import gcode  # noqa: E402
 from cncui import grbl as G  # noqa: E402
+from cncui import linkcheck  # noqa: E402
 from cncui.app import App, load_config  # noqa: E402
+from cncui.check import LineChecker  # noqa: E402
 from cncui.link import SimLink, _LineBuffer  # noqa: E402
 from cncui.screens.jog import auto_feeds  # noqa: E402
 from cncui.sim import SimGrbl, demo_program  # noqa: E402
@@ -27,6 +30,14 @@ def wait(cond, timeout=10.0):
             return True
         time.sleep(0.01)
     return False
+
+
+def make_job(lines):
+    with tempfile.NamedTemporaryFile("w", suffix=".nc", delete=False) as f:
+        f.write("\n".join(lines))
+    job = gcode.load(f.name)
+    os.unlink(f.name)
+    return job
 
 
 class GrblTest(unittest.TestCase):
@@ -131,6 +142,33 @@ class GrblTest(unittest.TestCase):
         g.handle_line("error:22")
         self.assertEqual(g.job.state, G.PiJob.PAUSED)
         self.assertIn("error 22", g.job.error_msg)
+        self.assertIn("line 2: G1 X2", [t for _, t in g.log])
+        g.resume_job()  # the controller skipped that line: going on would cut in the wrong place
+        time.sleep(0.2)
+        self.assertEqual(g.job.state, G.PiJob.PAUSED)
+        self.assertNotIn("[resume]", [t for _, t in g.log])
+        g.stop_job()
+        self.assertTrue(wait(lambda: g.job.state == G.PiJob.ABORTED, 8))
+
+    def test_line_damaged_on_the_wire_stops_the_job(self):
+        self.unlock()
+        g = self.g
+        lines = ["G21 G90 G17", "G0 X0 Y0", "F600"] + ["G2 X2 Y0 I1 J0", "G2 X0 Y0 I-1 J0"] * 30
+        job = make_job(lines)
+        self.assertIsNone(job.reject)
+        # one flipped bit: G2 arrives as W2
+        self.sim.noise = lambda data: data.replace(b"G2", b"W2") if g.job.sent == 20 else data
+        self.assertTrue(g.start_job(job))
+        self.assertTrue(wait(lambda: g.job.state == G.PiJob.PAUSED, 20))
+        self.assertIn("error 20", g.job.error_msg)
+        self.assertLess(g.job.sent, job.total)
+
+    def test_bad_file_is_not_started(self):
+        self.unlock()
+        job = make_job(["G21 G90", "G0 X0 Y0", "G2 X5 Y0 I1 J0 F100"])
+        self.assertEqual(job.reject, (2, 33))
+        self.assertFalse(self.g.start_job(job))
+        self.assertIn("Line 3: error 33", self.g.msg)
 
     def test_alarm_clears_queue(self):
         g = self.g
@@ -175,6 +213,347 @@ class GrblTest(unittest.TestCase):
         g.send("$Net/Pass=hunter2")
         self.assertTrue(wait(lambda: g.queue_idle()))
         self.assertFalse(any("hunter2" in t for _, t in g.log))
+
+
+class LinkCheckTest(unittest.TestCase):
+    """Job lines with a counter and checksum, as with DLC32 1.1.5."""
+
+    def setUp(self):
+        self.sim = SimGrbl(speed=200.0, start_in_alarm=False)
+        self.sim.link = linkcheck.Receiver()
+        self.ran = []
+        command = self.sim._command
+
+        def record(line):
+            if self.sim.link.active:
+                self.ran.append(line)
+            command(line)
+        self.sim._command = record
+        self.g = G.Grbl(SimLink(self.sim), status_ms=50)
+        self.g.start()
+        self.assertTrue(wait(lambda: self.g.modal and self.g.queue_idle() and self.g.state == G.ST_IDLE))
+
+    def tearDown(self):
+        self.g.shutdown()
+
+    def finish(self, lines, noise=None, timeout=60):
+        job = make_job(lines)
+        self.sim.noise = noise
+        self.assertTrue(self.g.start_job(job))
+        self.assertTrue(wait(lambda: not self.g.job.active, timeout), (self.g.job.sent, list(self.g.log)[-5:]))
+        self.sim.noise = None
+        self.assertEqual(self.g.job.state, G.PiJob.DONE, self.g.job.error_msg)
+        self.assertEqual(self.ran, [x.replace(" ", "") for x in job.lines])  # all, once, in order
+        self.assertFalse(self.sim.link.active)
+
+    def test_supported(self):
+        for v, ok in (("Grbl 1.1.2022042101-v1.1.4", False), ("Grbl 1.1.2022042101-v1.1.5", True),
+                      ("Grbl 1.1.2022042101-v1.10.0", True), ("Grbl 1.1.2022042101", False), ("Grbl 4.1.1", False)):
+            self.assertEqual(linkcheck.supported(v), ok, v)
+
+    def test_clean_wire(self):
+        self.finish(demo_program() * 6)  # the counter wraps
+        self.assertEqual(self.g.job.resent, 0)
+        self.assertFalse(self.sim.overflow)
+        self.g.send("G0 X1")  # plain lines work again
+        self.assertTrue(wait(lambda: "G0 X1" in self.sim.received))
+
+    def test_noisy_wire_runs_every_line_once(self):
+        rng = random.Random(3)
+
+        def noise(data):
+            return bytes(b ^ (1 << rng.randrange(8)) if rng.random() < 1 / 400 else b for b in data)
+        self.finish(demo_program() * 3, noise)
+        self.assertGreater(self.g.job.resent, 3)
+        self.assertNotIn("Controller reset", self.g.job.error_msg)
+
+    def test_lost_line_end_and_start(self):
+        n = [0]
+
+        def noise(data):
+            n[0] += data.endswith(b"\n") and len(data) > 1
+            return data.replace(b"\n", b"K") if n[0] in (1, 9) else data
+        self.finish(demo_program(), noise)
+
+    def test_rejected_line_stops_everything_after_it(self):
+        job = make_job(["G21 G90", "G0 X0 Y0", "F600"] + ["G1 X1", "G1 X0"] * 40)
+        job.lines[10] = "G1 X1 J3"  # as if the file check had missed it
+        self.g.start_job(job)
+        self.assertTrue(wait(lambda: self.g.job.state == G.PiJob.PAUSED, 10))
+        time.sleep(0.3)
+        self.assertEqual(self.ran[-1], "G1X1J3")
+        self.assertIn("Line 11: error 36", self.g.job.error_msg)
+        self.g.stop_job()
+        self.assertTrue(wait(lambda: self.g.job.state == G.PiJob.ABORTED, 8))
+        self.assertTrue(wait(lambda: self.g.state == G.ST_IDLE, 5))
+
+    def test_stop_works_after_a_lost_line_end(self):
+        self.sim.speed = 1.0
+        self.g.start_job(make_job(["G21 G90", "F60"] + ["G1 X50", "G1 X0"] * 40))
+        self.assertTrue(wait(lambda: self.g.state == G.ST_RUN))
+        self.sim.receive(b"G1X")
+        self.g.stop_job()
+        self.assertTrue(wait(lambda: self.g.job.state == G.PiJob.ABORTED, 3))
+        self.assertTrue(wait(lambda: not self.sim.moves and self.sim.state == "Idle", 2))
+
+    def test_hopeless_wire_gives_up(self):
+        self.g.LINK_QUIET = 0.02
+        self.g.start_job(make_job(demo_program()))
+        self.assertTrue(wait(lambda: self.g.job.accepted > 5))
+        self.sim.noise = lambda data: data.replace(b"*", b"+")
+        self.assertTrue(wait(lambda: self.g.job.state == G.PiJob.PAUSED, 20))
+        self.assertIn("too noisy", self.g.job.error_msg)
+
+
+class CardJobTest(unittest.TestCase):
+    """Jobs run from the SD card in the DLC32, as with DLC32 1.2.0."""
+
+    def setUp(self):
+        self.sim = SimGrbl(speed=200.0, start_in_alarm=False)
+        self.sim.link = linkcheck.Receiver()
+        self.sim.card = True
+        self.sim.card_delay = 0.002
+        self.ran = []
+        command = self.sim._command
+
+        def record(line):
+            if self.sim.card_job and self.sim.card_job["state"] == "R":
+                self.ran.append(line)
+            command(line)
+        self.sim._command = record
+        self.g = G.Grbl(SimLink(self.sim), status_ms=50)
+        self.g.start()
+        self.assertTrue(self.settled())
+
+    def tearDown(self):
+        self.g.shutdown()
+
+    def settled(self):
+        return wait(lambda: self.g.modal and self.g.queue_idle() and self.g.state == G.ST_IDLE)
+
+    def finish(self, lines, noise=None):
+        job = make_job(lines)
+        self.sim.noise = noise
+        self.assertTrue(self.g.start_job(job))
+        self.assertTrue(wait(lambda: not self.g.job.active, 60), (self.g.job.sent, list(self.g.log)[-5:]))
+        self.sim.noise = None
+        self.assertEqual(self.g.job.state, G.PiJob.DONE, self.g.job.error_msg)
+        self.assertEqual(self.ran, [x.replace(" ", "") for x in job.lines])  # all, once, in order
+
+    def start_slow(self):
+        """A long move, running from the card."""
+        self.sim.speed = 1.0
+        self.assertTrue(self.g.start_job(make_job(["G21 G90", "M3 S1000", "F60"] + ["G1 X50", "G1 X0"] * 40)))
+        self.assertTrue(wait(lambda: self.g.job.card == "run" and self.g.state == G.ST_RUN))
+
+    def stopped(self):
+        return wait(lambda: self.g.job.state == G.PiJob.ABORTED, 8) and \
+            wait(lambda: self.g.card is None and self.sim.card_job is None and not self.sim.moves, 5)
+
+    def test_runs_from_the_card(self):
+        states = []
+        track = self.g._track_job
+
+        def watch():
+            track()
+            j = self.g.job
+            if j is not None:
+                states.append((j.card, j.progress))
+        self.g._track_job = watch
+        self.finish(demo_program() * 6)
+        self.assertEqual(self.g.job.card, "run")
+        self.assertFalse(self.sim.overflow)
+        for phase in ("copy", "run"):
+            p = [x for c, x in states if c == phase]
+            self.assertEqual(p, sorted(p))
+            self.assertTrue(any(0.2 < x < 0.9 for x in p), phase)
+        self.g.send("G0 X1")  # plain lines work again, and so does the next job
+        self.assertTrue(wait(lambda: "G0 X1" in self.sim.received))
+        self.assertTrue(self.settled())
+        self.ran.clear()
+        self.finish(demo_program())
+
+    def test_nothing_moves_during_the_copy(self):
+        self.assertTrue(self.g.start_job(make_job(demo_program() * 6)))
+        while self.g.job.copying:
+            self.assertFalse(self.sim.moves or self.sim.cur or self.sim.spindle_on)
+            time.sleep(0.002)
+        self.assertTrue(wait(lambda: self.g.job.state == G.PiJob.DONE, 30))
+
+    def test_noisy_wire(self):
+        rng = random.Random(5)
+
+        def noise(data):
+            return bytes(b ^ (1 << rng.randrange(8)) if rng.random() < 1 / 400 else b for b in data)
+        self.finish(demo_program() * 3, noise)
+        self.assertGreater(self.g.job.resent, 3)
+
+    def test_noise_while_running_changes_nothing(self):
+        """Any single character that noise makes up during the run, except a hold."""
+        self.start_slow()
+        for b in set(range(256)) - {0x21}:
+            self.sim.receive(bytes([b]))
+        time.sleep(0.3)
+        self.assertEqual((self.sim.state, self.sim.ov), ("Run", [100, 100, 100]))
+        self.assertEqual(self.g.job.state, G.PiJob.RUNNING)
+        for text in (b"G0 X99\n", b"$H\n", b"$X\n", linkcheck.frame("G0X99", 3), linkcheck.frame("@F", 0)):
+            self.sim.receive(text)
+        time.sleep(0.2)
+        self.assertNotIn("G0X99", self.ran)
+        self.assertEqual(self.g.job.state, G.PiJob.RUNNING)
+
+    def test_pause_resume_and_override(self):
+        self.start_slow()
+        self.g.realtime(G.RT_HOLD)
+        self.assertTrue(wait(lambda: self.g.state_text == "Hold:0"))
+        self.sim.receive(b"~")
+        time.sleep(0.2)
+        self.assertEqual(self.sim.state, "Hold")  # a single one doesn't resume
+        self.g.resume_job()
+        self.assertTrue(wait(lambda: self.g.state == G.ST_RUN, 2))
+        self.g.realtime(G.RT_FEED_PLUS10)
+        self.g.realtime(G.RT_FEED_PLUS10)
+        self.assertTrue(wait(lambda: self.sim.ov[0] == 120, 2))
+
+    def test_stop(self):
+        self.start_slow()
+        self.g.stop_job()
+        self.assertTrue(self.stopped())
+        self.assertEqual((self.sim.state, self.sim.spindle_on), ("Idle", False))
+
+    def test_stop_gets_through_when_the_first_tries_are_lost(self):
+        self.start_slow()
+        lost = {b"!": 2, b"\x18": 1}
+
+        def noise(data):
+            for b in lost:
+                if b in data and lost[b]:
+                    lost[b] -= 1
+                    return data.replace(b, b"")
+            return data
+        self.sim.noise = noise
+        self.g.stop_job()
+        self.assertTrue(self.stopped())
+        self.assertEqual((sum(lost.values()), self.sim.state), (0, "Idle"))
+
+    def test_stop_during_the_copy(self):
+        self.assertTrue(self.g.start_job(make_job(demo_program() * 20)))
+        self.assertTrue(wait(lambda: self.g.job.accepted > 20))
+        self.g.stop_job()
+        self.assertTrue(self.stopped())
+        self.assertEqual(self.ran, [])
+        self.assertTrue(self.settled())
+        self.finish(demo_program())
+
+    def test_rejected_line(self):
+        job = make_job(["G21 G90", "G0 X0 Y0", "F600"] + ["G1 X1", "G1 X0"] * 40)
+        job.lines[10] = "G1 X1 J3"  # as if the file check had missed it
+        self.g.start_job(job)
+        self.assertTrue(wait(lambda: self.g.job.state == G.PiJob.PAUSED, 10))
+        self.assertIn("Line 11: error 36", self.g.job.error_msg)
+        self.assertTrue(wait(lambda: self.g.state == G.ST_HOLD, 2))
+        self.g.resume_job()
+        time.sleep(0.3)
+        self.assertEqual((self.ran[-1], self.sim.state), ("G1X1J3", "Hold"))
+        self.g.stop_job()
+        self.assertTrue(self.stopped())
+        self.assertTrue(self.settled())
+
+    def test_no_card(self):
+        self.sim.card = False
+        ran = []
+        command = self.sim._command
+        self.sim._command = lambda line: (ran.append(line) if self.sim.link.active else None, command(line))
+        job = make_job(demo_program())
+        self.assertTrue(self.g.start_job(job))
+        self.assertTrue(wait(lambda: self.g.job.state == G.PiJob.DONE, 20), self.g.job.error_msg)
+        self.assertIsNone(self.g.job.card)
+        self.assertEqual(ran, [x.replace(" ", "") for x in job.lines])
+
+    def test_bad_card(self):
+        self.sim.card_bad = 61
+        self.g.start_job(make_job(demo_program()))
+        self.assertTrue(wait(lambda: not self.g.job.active))
+        self.assertEqual(self.g.job.state, G.PiJob.ABORTED)
+        self.assertIn("SD card", self.g.job.error_msg)
+        self.assertEqual(self.ran, [])
+        self.sim.card_bad = None
+        time.sleep(0.2)
+        self.assertTrue(self.settled())
+        self.finish(demo_program())
+
+    def test_emergency_stop(self):
+        self.start_slow()
+        self.sim.press_estop()
+        self.assertTrue(wait(lambda: self.g.estop == "active", 2))
+        self.assertTrue(self.stopped())
+        self.sim.release_estop()
+        self.assertTrue(wait(lambda: self.g.estop == "released", 2))
+        self.g.clear_estop()
+        self.assertTrue(wait(lambda: self.g.estop is None, 2))
+        self.assertTrue(self.settled())
+        self.assertFalse(self.sim.moves)
+
+    def test_wire_comes_off(self):
+        self.start_slow()
+        self.sim.noise = lambda data: b""  # nothing gets to the DLC32 any more
+        self.assertTrue(wait(lambda: self.sim.state == "Hold", 5))
+        self.assertTrue(wait(lambda: self.g.estop is not None, 5))
+        self.assertEqual(self.g.job.state, G.PiJob.ABORTED)
+        self.sim.noise = None
+        self.assertTrue(self.stopped())  # the job has ended here, so there too
+
+    def test_pi_restarts(self):
+        self.start_slow()
+        self.g.shutdown()
+        self.assertTrue(wait(lambda: self.sim.readline(0) is None and self.sim.state == "Hold", 5))
+        self.g = G.Grbl(SimLink(self.sim), status_ms=50)
+        boot, self.sim.boot = self.sim.boot, lambda: None
+        self.g.start()
+        self.assertTrue(wait(lambda: self.g.sd_running and self.g.state == G.ST_HOLD))
+        self.sim.boot = boot
+        self.assertTrue(self.g.job_active and not self.g.can_move)
+        self.assertFalse(self.g.send("G0 X1", quiet=True))
+        self.g.realtime(G.RT_RESUME)
+        self.assertTrue(wait(lambda: self.g.state == G.ST_RUN, 2))
+        self.g.stop_job()
+        self.assertTrue(wait(lambda: self.g.card is None and self.settled(), 8))
+
+    def test_status_feed(self):
+        from cncui import status
+        app = type("A", (), {"grbl": self.g})()
+        self.assertTrue(self.g.start_job(make_job(demo_program() * 10)))
+        self.assertTrue(wait(lambda: self.g.job.accepted > 20))
+        j = status.status(app)["job"]
+        self.assertEqual((j["source"], j["state"], j["line"], j["remaining"]), ("dlc32-sd", "sending", None, None))
+        self.assertGreater(j["pct"], 0)
+        self.assertTrue(wait(lambda: self.g.job.card == "run" and self.g.job.exec_line > 3))
+        j = status.status(app)["job"]
+        self.assertEqual((j["source"], j["state"]), ("dlc32-sd", "running"))
+        self.assertTrue(j["line"] and j["text"])
+
+
+class LineCheckTest(unittest.TestCase):
+    def codes(self, *lines):
+        c = LineChecker()
+        return [c.check(x) for x in lines]
+
+    def test_good_lines(self):
+        for prog in (demo_program(), [
+                "G91.1", "G54", "G04 P3", "M03 S8000", "T1 M6", "N10 G0 X0 Y0", "G2 X1 Y1 R1", "G3 Y0 I0 J-.5 Z-1",
+                "G18", "G2 X2 Z-1 I.5 K0", "G17", "G53 G0 Z-2", "G28 G91 Z0", "G90", "G2 X9 Y9 I1 J0",
+                "G43.1 Z1", "$H", "G38.2 Z-5 F50", "G10 L20 P0 X0"]):
+            self.assertEqual(set(self.codes(*[x for x in map(gcode.clean_line, prog) if x])), {None}, prog)
+
+    def test_errors(self):
+        self.assertEqual(self.codes("3 X1", "GX1", "G5 X1", "G0 G1 X1", "G1 X1 X2", "F-1", "G1 X1 I2 J0", "H1"),
+                         [1, 2, 20, 21, 25, 4, 36, 20])
+        self.assertEqual(self.codes("G0 X0 Y0", "G2 X9 Y0 R1", "G2 X0 Y0 R1", "G2 X1 Y0", "G2 Z1 I1"),
+                         [None, 34, 33, 35, 32])
+
+    def test_one_bad_arc_spoils_the_ones_after_it(self):
+        self.assertEqual(self.codes("G0 X0 Y0", "G2 X2 Y0 I1 J0", "G2 X4Y0II1", "G2 X6 Y0 I1 J0", "G2 X8 Y0 I1 J0",
+                                    "G0 X0 Y0", "G2 X2 Y0 I1 J0"), [None, None, 2, 33, 33, None, None])
 
 
 class GcodeTest(unittest.TestCase):
@@ -606,6 +985,56 @@ class CameraTest(unittest.TestCase):
         finally:
             C._open_pygame_camera = old
 
+    def test_snapshots_are_slow_while_sending_a_job(self):
+        from cncui import camera as C
+
+        class RealisticCam(FakeCam):
+            """Keeps two frames for the reader, like the driver, and drops the rest."""
+            def __init__(self, dev, size):
+                super().__init__(dev, size)
+                self.kept, self.last, self.raws = [], time.monotonic(), 0
+
+            def query_image(self):
+                now = time.monotonic()
+                if now - self.last > 0.03 and len(self.kept) < 2:
+                    self.kept.append(now)
+                    self.last = now
+                return bool(self.kept)
+
+            def get_image(self):
+                self.taken = self.kept.pop(0)
+                return super().get_image()
+
+            def get_raw(self):
+                self.kept.pop(0)
+                self.raws += 1
+
+        cams = []
+        cam = C.Camera("/dev/null", opener=lambda *a: cams.append(RealisticCam(*a)) or cams[-1])
+        self.addCleanup(cam.close)
+
+        def frames(seconds):
+            start, end = cam.seq, time.monotonic() + seconds
+            while time.monotonic() < end:
+                cam.want_snapshot()
+                time.sleep(0.02)
+            return cam.seq - start
+
+        frames(0.5)
+        self.assertIn(frames(2.0), range(7, 12))       # 5 a second
+        cam.busy = lambda: True
+        frames(1.0)
+        self.assertIn(frames(3.0), range(2, 5))        # 1 a second
+        seq = cam.seq
+        cam.want_snapshot()
+        cam.wait_frame(seq, 2.0)
+        self.assertLess(time.monotonic() - cams[0].taken, 0.3)   # and not an old one
+        cam.want(3.0)                                  # the Camera tab still gets full speed
+        time.sleep(0.3)
+        seq = cam.seq
+        time.sleep(1.0)
+        self.assertGreater(cam.seq - seq, 9)
+
     def test_no_camera_no_tab(self):
         from cncui.app import App, load_config
 
@@ -658,6 +1087,138 @@ class StatusFeedTest(unittest.TestCase):
         finally:
             srv.close()
             g.shutdown()
+
+
+class UploadPageTest(unittest.TestCase):
+    """The web page that puts G-code on the Pi."""
+
+    def setUp(self):
+        from cncui.status import status
+        from cncui.webfiles import FileServer
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = os.path.join(tmp.name, "gcode")
+        os.mkdir(self.dir)
+        with open(os.path.join(self.dir, ".upload-old"), "w") as f:   # left by a power cut
+            f.write("G0")
+        cfg = load_config(None)
+        cfg.set("files", "dir", self.dir)
+        self.app = App(cfg, link=SimLink(SimGrbl(speed=20.0, start_in_alarm=False)), headless=True)
+        self.app.grbl.start()
+        self.addCleanup(self.app.grbl.shutdown)
+        self.srv = FileServer(self.dir, 0, "127.0.0.1", on_file=self.app.uploads.append,
+                              status=lambda: status(self.app))
+        self.addCleanup(self.srv.close)
+        self.port = self.srv.httpd.server_address[1]
+        self.files = next(s for s in self.app.screens if s.name == "files")
+
+    def request(self, method, path, body=None, headers=None):
+        import http.client
+
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            c.request(method, path, body, headers or {})
+            r = c.getresponse()
+            return r.status, r.read()
+        finally:
+            c.close()
+
+    def put(self, name, body, query=""):
+        from urllib.parse import quote
+
+        return self.request("PUT", "/api/files/" + quote(name, safe="") + query, body)[0]
+
+    def test_upload_shows_on_the_screen(self):
+        import json
+
+        self.assertEqual(os.listdir(self.dir), [])
+        self.app.show_name("files")
+        self.assertIn(b"G-code files", self.request("GET", "/")[1])
+        self.assertEqual(self.put("test pi\u00e8ce #1.nc", b"G21\nG1 X5 F300\n"), 200)
+        self.app.check_uploads()
+        self.assertEqual([e[1] for e in self.files.entries], ["test pi\u00e8ce #1.nc"])
+        self.assertEqual([(f["name"], f["size"]) for f in json.loads(self.request("GET", "/api/files")[1])],
+                         [("test pi\u00e8ce #1.nc", 15)])
+
+    def job_status(self):
+        import json
+
+        return json.loads(self.request("GET", "/api/status")[1])["job"]
+
+    def test_progress_of_pi_and_sd_jobs(self):
+        g = self.app.grbl
+        self.assertTrue(wait(lambda: g.connected and g.settings and g.can_move))
+        self.assertIsNone(self.job_status())
+        g.start_job(gcode.load(os.path.join(HERE, "..", "samples", "demo-engrave.nc")))
+        self.assertTrue(wait(lambda: 0 < (self.job_status()["pct"] or 0) < 100))
+        self.assertEqual((self.job_status()["state"], self.job_status()["error"]), ("running", ""))
+        self.assertTrue(wait(lambda: self.job_status()["state"] == "done", 20))
+        g.job = None
+        g.handle_line("<Run|WPos:5.000,6.000,7.000|FS:500,8000|SD:12.50,/a.nc|SDLn:42:G1 X1>")
+        j = self.job_status()
+        self.assertEqual((j["source"], j["file"], j["line"], j["pct"], j["error"]), ("dlc32-sd", "a.nc", 42, 12.5, ""))
+
+    def test_refused(self):
+        for name in ("../x.nc", "..\\x.nc", "/etc/x.nc", ".x.nc", "x.exe", "x", "", "a\nb.nc"):
+            self.assertEqual(self.put(name, b"G0"), 400, name)
+        self.assertEqual(self.put("a.nc", b"G0\0\1"), 400)
+        self.assertEqual(self.put("a.nc", b""), 400)
+        for method in ("POST", "DELETE", "OPTIONS"):
+            self.assertEqual(self.request(method, "/api/files/a.nc", b"G0")[0], 501)
+        self.assertEqual(self.request("GET", "/../../etc/passwd")[0], 404)
+        self.assertEqual(os.listdir(self.dir), [])
+        self.assertFalse(self.app.uploads)
+
+    def test_too_big_or_no_room(self):
+        from unittest import mock
+
+        with mock.patch("cncui.webfiles.MAX_SIZE", 3):
+            self.assertEqual(self.put("a.nc", b"G0 X1"), 413)
+        with mock.patch("cncui.webfiles.KEEP_FREE", 1 << 60):
+            self.assertEqual(self.put("a.nc", b"G0 X1"), 507)
+        self.assertEqual(os.listdir(self.dir), [])
+
+    def test_cut_off_upload_leaves_nothing(self):
+        import socket
+
+        with socket.create_connection(("127.0.0.1", self.port)) as s:
+            s.sendall(b"PUT /api/files/a.nc HTTP/1.1\r\nContent-Length: 1000\r\n\r\nG0 X1\n")
+            self.assertTrue(wait(lambda: os.listdir(self.dir), 3))
+        self.assertTrue(wait(lambda: not os.listdir(self.dir), 3))
+
+    def test_replaced_file_is_read_again(self):
+        self.assertEqual(self.put("a.nc", b"G1 X5 F300\n"), 200)
+        self.assertEqual(self.put("a.nc", b"G1 X9 F300\n"), 409)
+        path = os.path.join(self.dir, "a.nc")
+        self.files.select_file(path)
+        self.assertTrue(wait(lambda: self.app.loaded is not None))
+        self.assertEqual(self.app.loaded.lines, ["G1 X5 F300"])
+        self.assertEqual(self.put("a.nc", b"G1 X9 F300\n", "?replace=1"), 200)
+        self.app.check_uploads()
+        self.assertTrue(wait(lambda: self.app.loaded is not None))
+        self.assertEqual(self.app.loaded.lines, ["G1 X9 F300"])
+
+    def test_replaced_file_is_not_run_unseen(self):
+        """However it was replaced (upload page, PSFTP): the old contents never run."""
+        path = os.path.join(self.dir, "a.nc")
+        g = self.app.grbl
+        self.assertTrue(wait(lambda: g.connected and g.settings and g.can_move))
+        self.put("a.nc", b"G1 X5 F300\n")
+        self.files.select_file(path)
+        self.assertTrue(wait(lambda: self.app.loaded is not None))
+        self.files.ask_run()
+        go = self.app.overlay
+        self.assertIsNotNone(go)
+        with open(path, "w") as f:
+            f.write("G1 X123 F300\n")
+        self.app.draw()
+        b = next(b for b in self.app.ui.buttons if b.key == "cf_ok")
+        self.app.ui.touch_down(*b.rect.center)
+        self.app.ui.touch_up(*b.rect.center)
+        self.assertIsNone(g.job)
+        self.assertTrue(wait(lambda: self.app.loaded is not None))
+        self.assertEqual(self.app.loaded.lines, ["G1 X123 F300"])
 
 
 class BridgeTest(unittest.TestCase):

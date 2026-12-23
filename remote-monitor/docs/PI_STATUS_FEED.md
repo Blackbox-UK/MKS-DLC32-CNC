@@ -12,6 +12,7 @@ GET http://<Pi IP>:8081/api/status      -> 200, application/json (schema below)
 
 * Port **8081** by default (8080 is the camera stream), setting `[status] port = 8081`,
   `port = 0` turns it off.
+* The Pi's own web page (`cncui/webfiles.py`, port 80) shows the same JSON, from its own `/api/status`.
 * Read-only: GET only, no other paths needed (404 for anything else), no request ever
   reaches the DLC32. It serves the values the Pi already has from its own status polling,
   so it adds no traffic to the serial link.
@@ -51,8 +52,8 @@ Every field is always present; use `null` when unknown or not applicable.
   // The job, or null when no job has been started since boot / it was dismissed
   "job": {
     "source": "pi",                 // "pi" = streamed by the Pi, "pc" = PC sender via the bridge,
-                                    // "dlc32-sd" = DLC32 SD card job
-    "state": "running",             // "running" | "paused" | "stopping" | "done" | "aborted"
+                                    // "dlc32-sd" = from the DLC32's SD card
+    "state": "running",             // "sending" (copy to the card, pct is the copy) | "running" | "paused" | "stopping" | "done" | "aborted"
     "file": "demo-engrave.nc",      // file name (no folders); "" for a PC sender
     "line": 20,                     // line number the machine is executing (1-based), or null
     "lines": 48,                    // total lines in the file, or null
@@ -61,6 +62,7 @@ Every field is always present; use `null` when unknown or not applicable.
     "elapsed": 5.2,                 // seconds since the job started
     "remaining": 25.0,              // seconds left (PiJob.remaining), or null
     "errors": 0,                    // error responses so far
+    "error": "",                    // why the job stopped itself, or "" (Pi 0.5.5 and later)
     "peer": null                    // PC sender's IP for source "pc", else null
   },
 

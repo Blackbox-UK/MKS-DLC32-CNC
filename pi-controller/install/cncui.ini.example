@@ -58,6 +58,9 @@ usb = /media
 # bytes the controller can buffer (character-counting streaming); 127 is safe for Grbl_Esp32
 rx_buffer = 127
 status_ms = 200
+# auto = copy a job to the SD card in the DLC32 and run it from there, if there is one (DLC32 1.2.0).
+# no = always send jobs line by line while they run
+sd_card = auto
 
 [encoder]
 # optional rotary encoder (KY-040 style) on BCM GPIO numbers
@@ -90,3 +93,9 @@ stream_port = 8080
 # read-only JSON status for the remote monitor: http://<Pi IP>:8081/api/status (0 = off).
 # Nothing can be sent to the controller through it.
 port = 8081
+
+[web]
+# Web page: live job progress, webcam, and sending G-code files to the Pi. http://<Pi IP>/ (port 80; 0 = off).
+# It can add files to the G-code folder, or replace them. It can't start a job or delete anything.
+# Anyone on your network can use it.
+port = 80

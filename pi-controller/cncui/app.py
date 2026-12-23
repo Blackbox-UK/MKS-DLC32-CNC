@@ -1,4 +1,5 @@
 """Main loop: display, input, top bar, navigation and screens."""
+import collections
 import configparser
 import glob
 import os
@@ -22,12 +23,13 @@ DEFAULTS = {
             "y_follows_bed": "yes"},
     "probe": {"thickness": "0.0", "feed": "80", "distance": "50", "retract": "5"},
     "files": {"dir": "~/gcode", "usb": "/media"},
-    "stream": {"rx_buffer": "127", "status_ms": "200"},
+    "stream": {"rx_buffer": "127", "status_ms": "200", "sd_card": "auto"},
     "encoder": {"enabled": "no", "pin_a": "17", "pin_b": "27", "pin_button": "22"},
     "bridge": {"enabled": "yes", "port": "23"},
     "camera": {"enabled": "auto", "device": "auto", "size": "640x480", "fps": "15", "rotate": "0",
                "stream_port": "8080"},
     "status": {"port": "8081"},
+    "web": {"port": "80"},
 }
 
 
@@ -127,10 +129,13 @@ class App:
         self.exit_action = None     # "restart", "shutdown" after the loop ends
         self.grbl = G.Grbl(link or make_link(cfg), rx_buffer=cfg.getint("stream", "rx_buffer"),
                            status_ms=cfg.getint("stream", "status_ms"))
+        self.grbl.use_card = cfg.get("stream", "sd_card").lower() != "no"
         self.encoder = None
         self.bridge = None
         self.camera = self.camera_server = None
         self.status_server = None
+        self.file_server = None
+        self.uploads = collections.deque()   # paths received by the upload page, for check_uploads()
         from .camera import start_camera
 
         self.camera, self.camera_server = start_camera(self)
@@ -411,6 +416,13 @@ class App:
             self.saver.stop()
             self.backlight.set_pct(self.bright)
 
+    def check_uploads(self):
+        """Files that arrived through the upload page: show them, and read a replaced one again."""
+        while self.uploads:
+            path = self.uploads.popleft()
+            next(s for s in self.screens if s.name == "files").file_arrived(path)
+            self.grbl.set_msg("Received " + os.path.basename(path))
+
     def _check_idle(self):
         """Screen saver, then a blank screen, when nobody uses it and nothing is running."""
         g = self.grbl
@@ -446,6 +458,9 @@ class App:
         from .status import start_status
 
         self.status_server = start_status(self)
+        from .webfiles import start_files
+
+        self.file_server = start_files(self)
         if self.cfg.getboolean("encoder", "enabled"):
             from .encoder import start_encoder
 
@@ -488,6 +503,7 @@ class App:
                             self.screen.encoder(steps, pressed)
                         self.wake()
                         dirty = True
+                self.check_uploads()
                 self.screen.update()
                 if self.camera is not None and self.screen.name == "camera" and self.camera.seq != last_cam:
                     last_cam = self.camera.seq
@@ -516,6 +532,8 @@ class App:
                 self.camera_server.close()
             if self.status_server:
                 self.status_server.close()
+            if self.file_server:
+                self.file_server.close()
             if self.camera:
                 self.camera.close()
             self.grbl.shutdown()

@@ -63,7 +63,7 @@ class CodeScreen(Screen):
         j = g.job
         if j is not None and j.active:
             i = min(j.exec_line, j.job.total - 1)
-            t = f"Line {j.job.src_line[i]}: {j.job.lines[i]}"
+            t = "Copying to the DLC32's SD card" if j.copying else f"Line {j.job.src_line[i]}: {j.job.lines[i]}"
             col = gfx.YELLOW
         elif g.sd_line:
             t, col = f"Line {g.sd_line}: {g.sd_line_text}", gfx.YELLOW

@@ -14,6 +14,7 @@ Stages, each one asked for before it runs (Enter = run, s = skip, q = quit):
     homing    only if homing is enabled ($22=1): Z, then X, then Y
     probe     probe input, then an optional slow probe onto the touch plate
     spindle   low speed, then an optional 50 % voltage check of the PWM-to-0-10V converter
+    wire      only with --only wire: G-code in check mode, spindle off then on, counts damaged lines
 
 While anything moves or the spindle runs: ANY KEY = STOP (feed hold, spindle off, soft reset).
 Ctrl-C does the same and quits. The machine's power switch / E-stop is still your real stop.
@@ -24,8 +25,10 @@ Ctrl-C does the same and quits. The machine's power switch / E-stop is still you
     python3 tools/machine_test.py --sim            dry run against the built-in simulator
 """
 import argparse
+import collections
 import os
 import queue
+import random
 import re
 import select
 import signal
@@ -42,6 +45,7 @@ for p in (os.path.dirname(HERE), "/opt/cncui"):
 from cncui.link import LinkError, SerialLink, SimLink  # noqa: E402
 
 STAGES = ["link", "settings", "inputs", "jog", "homing", "probe", "spindle"]
+EXTRA_STAGES = ["wire"]  # only with --only: looks for damaged G-code on the Pi to DLC32 wire
 
 # Settings that must have these values (spindle: 500 W DC spindle through the PWM-to-0-10V
 # converter, which needs 1-3 kHz PWM). Anything else is reported, not judged.
@@ -226,6 +230,7 @@ class Machine:
         self.messages = []
         self.running = False
         self.poll = True
+        self.quiet = False  # True: don't log every reply (thousands during the wire test)
         self.link_error = None
 
     # -- low level
@@ -281,7 +286,8 @@ class Machine:
         if line.startswith("<") and line.endswith(">"):
             self._status(line[1:-1])
             return
-        self.con._w("<- " + line)
+        if not self.quiet:
+            self.con._w("<- " + line)
         if line == "ok":
             self.replies.put(("ok", None))
         elif line.startswith("error"):
@@ -1032,6 +1038,135 @@ class Tester:
         self.result("spindle", "PASS" if passed else "FAIL", "; ".join(notes))
 
     # ---------------------------------------------------------------- console
+    # -- wire: does G-code arrive undamaged?
+    def _wire_phase(self, label, seconds):
+        """Stream arcs in check mode ($C: read and checked, never moved) and count the rejected ones.
+
+        Each arc comes after a G1 to its own start point, so one damaged line can't spoil the next.
+        The points are at 3-4-5 angles, where a change of 0.01 in any number is an arc error. If
+        damage resets the controller it leaves check mode, but it also forgets the feed rate, and
+        without one it refuses G1 and G2: nothing moves.
+        Returns (lines answered, damaged, lost, reset).
+        """
+        m = self.m
+        ok, err, _ = m.cmd("$C")
+        end = time.monotonic() + 3.0
+        while ok and m.state != "Check" and time.monotonic() < end:
+            time.sleep(0.05)
+        if m.state != "Check":
+            self.con.fail(f"check mode did not start: {self.explain_error(err)}")
+            return None
+        x0, y0 = (m.pos[i] - m.wco[i] for i in range(2))
+        for line in ("G21G90G17G94", "F100"):
+            if not m.cmd(line)[0]:
+                self.con.fail(f"{line} was refused in check mode: it may have been damaged. Run the test again.")
+                return None
+        rng = random.Random(1)
+        m.banner_event.clear()
+        m.alarm = None
+        m.quiet = True
+        inflight, todo = collections.deque(), collections.deque()
+        done = bad = lost = 0
+        start = last = time.monotonic()
+        try:
+            while True:
+                m.check_stop()
+                now = time.monotonic()
+                if m.banner_event.is_set() or m.alarm:
+                    return done, bad + 1, lost, True
+                if now - start < seconds:
+                    while True:
+                        if not todo:
+                            cx, cy = x0 + rng.uniform(-1, 1), y0 + rng.uniform(-1, 1)
+                            cx, cy = round(cx, 2), round(cy, 2)
+                            todo.append(f"G1 X{cx - 1.5:.2f} Y{cy + 2:.2f}")
+                            todo.append(f"G2 X{cx + 2:.2f} Y{cy + 1.5:.2f} I1.50 J-2.00")
+                        n = len(todo[0]) + 1
+                        if sum(inflight) + n > 127:
+                            break
+                        m.write(todo.popleft().encode() + b"\n")
+                        inflight.append(n)
+                elif not inflight:
+                    return done, bad, lost, False
+                try:
+                    kind, _ = m.replies.get(timeout=0.05)
+                    last = time.monotonic()
+                    if inflight:
+                        inflight.popleft()
+                    done += 1
+                    bad += kind == "error"
+                except queue.Empty:
+                    if time.monotonic() - last > 1.5:  # a damaged line end: its answer never comes
+                        lost += len(inflight)
+                        inflight.clear()
+                        last = time.monotonic()
+                if done % 50 == 0:
+                    self.con.status_line(f"{label}: {done} lines, {bad + lost} damaged   (any key = STOP)")
+        finally:
+            m.quiet = False
+            self.con.end_status()
+
+    def stage_wire(self):
+        con, m = self.con, self.m
+        con.info("Sends G-code in the DLC32's check mode: it is read and checked, but the axes don't move.")
+        con.info("First with the spindle off, then with it running. The spindle must be clear of everything.")
+        if not self.ensure_idle("the wire test"):
+            self.result("wire", "SKIP", "machine not Idle")
+            return
+        settings, _ = m.read_settings()
+        m.fresh_status()
+        if settings.get("20", "0") == "1":
+            for i, a in enumerate("XY"):
+                if not -float(settings.get(str(130 + i), 0)) + 10 <= m.pos[i] <= -10:
+                    con.fail(f"{a} is within 10 mm of the end of its travel. Home, jog to the middle, run this again.")
+                    self.result("wire", "SKIP", f"{a} too close to the end of travel")
+                    return
+        seen = []
+        for spin in (False, True):
+            label = "spindle on" if spin else "spindle off"
+            rpm = self.args.wire_rpm
+            if spin:
+                if not con.yes(f"Start the spindle at S{rpm:g} for about {self.args.wire_seconds + 5:g} s?"):
+                    break
+            con.keys_on()
+            try:
+                if spin:
+                    ok, err, _ = m.cmd(f"M3 S{rpm:g}", timeout=15)
+                    if not ok:
+                        con.fail(f"M3 was refused: {self.explain_error(err)}")
+                        break
+                    end = time.monotonic() + 3.0
+                    while time.monotonic() < end:
+                        m.check_stop()
+                        time.sleep(0.05)
+                r = self._wire_phase(label, self.args.wire_seconds)
+            finally:
+                con.keys_off()
+                m.soft_reset()  # leaves check mode and stops the spindle
+            if r is None:
+                self.result("wire", "FAIL", "test could not run")
+                return
+            done, bad, lost, reset = r
+            seen.append(bad + lost)
+            (con.fail if bad + lost else con.ok)(
+                f"{label}: {done} lines sent, {bad + lost} damaged" +
+                (". The damage reset the controller, so this part ended early" if reset else ""))
+        note = ", ".join(f"{n} damaged with spindle {w}" for n, w in zip(seen, ("off", "on")))
+        if not seen:
+            self.result("wire", "FAIL", "test could not run")
+        elif seen[0]:
+            con.info("Lines are damaged even with the spindle off: check for a loose or long wire, and the ground.")
+            self.result("wire", "FAIL", note)
+        elif len(seen) == 1:
+            self.result("wire", "SKIP", note + ", spindle part not run")
+        elif seen[1]:
+            con.info("Only with the spindle running: its interference gets into the wire. Move or shield the wire.")
+            self.result("wire", "FAIL", note)
+        else:
+            con.info("No damage seen. The motors stand still here and nothing is being cut, so this doesn't rule")
+            con.info("out interference during a real job.")
+            self.result("wire", "PASS", note)
+
     def console(self):
         self.con.head("Grbl console")
         self.con.info("Type Grbl commands ($$, $X, $J=G91 X1 F300, M3 S3000 ...).  Special words:")
@@ -1102,7 +1237,9 @@ def main(argv=None):
     ap.add_argument("--port", default="/dev/serial0", help="serial port (default /dev/serial0 = DLC32 EXP1 link)")
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("--sim", action="store_true", help="use the built-in simulator instead of the machine")
-    ap.add_argument("--only", default="", help="comma list of stages: " + ",".join(STAGES))
+    ap.add_argument("--only", default="", help="comma list of stages: " + ",".join(STAGES + EXTRA_STAGES))
+    ap.add_argument("--wire-seconds", type=float, default=60.0, help="wire test: length of each part (default 60)")
+    ap.add_argument("--wire-rpm", type=float, default=8000.0, help="wire test: spindle speed (default 8000)")
     ap.add_argument("--console", action="store_true", help="just open a Grbl command console")
     ap.add_argument("--service", default="cncui", help="systemd service holding the port (stopped while testing)")
     ap.add_argument("--keep-service-stopped", action="store_true", help="don't restart the touchscreen app at the end")
@@ -1119,9 +1256,9 @@ def main(argv=None):
 
     stages = [s.strip() for s in args.only.split(",") if s.strip()] or list(STAGES)
     for s in stages:
-        if s not in STAGES:
-            ap.error(f"unknown stage {s!r}; choose from {', '.join(STAGES)}")
-    stages = [s for s in STAGES if s in stages]  # always in the safe order
+        if s not in STAGES + EXTRA_STAGES:
+            ap.error(f"unknown stage {s!r}; choose from {', '.join(STAGES + EXTRA_STAGES)}")
+    stages = [s for s in STAGES + EXTRA_STAGES if s in stages]  # always in the safe order
     if "link" not in stages:
         stages.insert(0, "link")
     if "settings" not in stages and any(s in stages for s in ("inputs", "jog", "homing", "spindle")):
