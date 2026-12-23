@@ -108,6 +108,8 @@ bool can_park() {
 
 #ifdef MKS_SERIAL_SCREEN
 // A line from the serial screen, which may carry a checksum (see LinkCheck.h).
+static uint32_t screen_line_at = 0;
+
 static void execute_screen_line(char* line) {
     LinkCheck::Action action = screen_check.line(line);
     switch (action) {
@@ -121,16 +123,65 @@ static void execute_screen_line(char* line) {
             break;
         }
         case LinkCheck::Ok:
+#    ifdef SCREEN_CARD_JOB
+            card_job.stop();  // a copy that was given up
+#    endif
             report_status_message(Error::Ok, CLIENT_SCREEN);
             break;
         case LinkCheck::Refuse:
             report_status_message(static_cast<Error>(screen_check.error()), CLIENT_SCREEN);
             break;
+#    ifdef SCREEN_CARD_JOB
+        case LinkCheck::Copy: {
+            Error result = card_job_begin();
+            if (result != Error::Ok) {
+                screen_check.stop();
+            }
+            report_status_message(result, CLIENT_SCREEN);
+            break;
+        }
+        case LinkCheck::Store: {
+            Error result = card_job.store(line) ? Error::Ok : Error::FsFailedOpenFile;
+            if (result != Error::Ok) {
+                card_job.stop();
+            }
+            screen_check.result(static_cast<uint8_t>(result));
+            report_status_message(result, CLIENT_SCREEN);
+            break;
+        }
+        case LinkCheck::Start: {
+            Error result = card_job_start();
+            if (result == Error::Ok) {
+                screen_check.lock();
+            } else {
+                card_job.stop();
+                screen_check.result(static_cast<uint8_t>(result));
+            }
+            report_status_message(result, CLIENT_SCREEN);
+            break;
+        }
+#    endif
         case LinkCheck::Line:
         case LinkCheck::Resend:
             grbl_sendf(CLIENT_SCREEN, "[%s:%02X]\r\n", action == LinkCheck::Line ? "LINE" : "RESEND", screen_check.next());
             break;
     }
+    screen_line_at = millis();
+}
+
+// The screen restarted in the middle of a job or a copy: treat its lines as always again.
+static void check_screen_gave_up() {
+    const uint32_t GAVE_UP_MS = 10000;
+    if (!screen_check.active() || sys.state != State::Idle || millis() - screen_line_at < GAVE_UP_MS) {
+        return;
+    }
+#    ifdef SCREEN_CARD_JOB
+    if (card_job.state() == CardJob::Running) {
+        return;
+    }
+    card_job.stop();
+#    endif
+    screen_check.stop();
 }
 #endif
 
@@ -146,6 +197,9 @@ void protocol_main_loop() {
     empty_lines();
 #ifdef MKS_SERIAL_SCREEN
     screen_check.stop();
+#    ifdef SCREEN_CARD_JOB
+    card_job.stop();
+#    endif
 #endif
     //uint8_t client = CLIENT_SERIAL; // default client
     // Perform some machine checks to make sure everything is good to go.
@@ -260,6 +314,15 @@ void protocol_main_loop() {
                 }
         }
 #endif
+#endif
+#ifdef MKS_SERIAL_SCREEN
+        check_screen_gave_up();
+#endif
+#ifdef SCREEN_CARD_JOB
+        card_job_run_line();
+        if (sys.abort) {
+            return;
+        }
 #endif
         // Receive one line of incoming serial data, as the data becomes available.
         // Filtering, if necessary, is done later in gc_execute_line(), so the

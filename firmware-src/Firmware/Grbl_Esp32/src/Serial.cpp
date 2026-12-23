@@ -73,6 +73,9 @@ WebUI::InputBuffer client_buffer[CLIENT_COUNT];  // create a buffer for each cli
 #ifdef MKS_SERIAL_SCREEN
 LinkCheck          screen_check;
 static NoiseFilter screen_filter;
+#    ifdef SCREEN_CARD_JOB
+static DoubleCommand screen_double;
+#    endif
 
 Uart ScreenUart(2);  // serial touch screen, see SCREEN_UART_* in the machine file
 #endif
@@ -197,6 +200,14 @@ void clientCheckTask(void* pvParameters) {
             // not passed into the main buffer, but these set system state flag bits for realtime execution.
 #ifdef MKS_SERIAL_SCREEN
             if (client == CLIENT_SCREEN) {
+#    ifdef SCREEN_CARD_JOB
+                if (data == static_cast<uint8_t>(Cmd::StatusReport)) {
+                    card_job_heard();
+                } else if (card_job.guarded() && is_realtime_command(data) && static_cast<Cmd>(data) != Cmd::FeedHold &&
+                           !screen_double.command(data, millis())) {
+                    continue;  // sent twice if it is meant
+                }
+#    endif
                 if (!is_realtime_command(data)) {
                     screen_filter.text(data);
                 } else if (static_cast<Cmd>(data) != Cmd::StatusReport && !screen_filter.command(data, millis()) &&
@@ -209,7 +220,11 @@ void clientCheckTask(void* pvParameters) {
                 execute_realtime_command(static_cast<Cmd>(data), client);
             } else {
 #if defined(ENABLE_SD_CARD)
-                if (get_sd_state(false) < SDState::Busy) {
+                bool accept = get_sd_state(false) < SDState::Busy;
+#    ifdef SCREEN_CARD_JOB
+                accept = accept || (client == CLIENT_SCREEN && card_job.busy());  // screen_check deals with them
+#    endif
+                if (accept) {
 #endif  //ENABLE_SD_CARD
                     vTaskEnterCritical(&myMutex);
                     client_buffer[client].write(data);
@@ -219,7 +234,7 @@ void clientCheckTask(void* pvParameters) {
                     if (data == '\r' || data == '\n') {
                         grbl_sendf(client, "error %d\r\n", Error::AnotherInterfaceBusy);
                         grbl_msg_sendf(client, MsgLevel::Info, "SD card job running");
-                        if(sys.state == State::Idle) {
+                        if(sys.state == State::Idle && get_sd_state(false) != SDState::BusyJob) {
                             set_sd_state(SDState::Idle);
                         }
                     }
@@ -232,6 +247,9 @@ void clientCheckTask(void* pvParameters) {
         if (waited >= 0 && screen_check.active()) {
             execute_realtime_command(static_cast<Cmd>(waited), CLIENT_SCREEN);
         }
+#endif
+#ifdef SCREEN_CARD_JOB
+        card_job_watch();
 #endif
         WebUI::COMMANDS::handle();
 #ifdef ENABLE_WIFI

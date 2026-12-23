@@ -784,6 +784,12 @@ void report_realtime_status(uint8_t client) {
 #    endif
     }
 #endif
+#ifdef SCREEN_CARD_JOB
+    card_job_status(temp, sizeof(temp));
+    if (strlen(status) + strlen(temp) < sizeof(status) - 8) {
+        strcat(status, temp);
+    }
+#endif
     if (estop_latched()) {
         strcat(status, estop_pressed() ? "|ES:1" : "|ES:0");
     }

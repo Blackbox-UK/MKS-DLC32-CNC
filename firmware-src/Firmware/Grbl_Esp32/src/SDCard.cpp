@@ -261,6 +261,11 @@ void sd_set_current_line_number(uint32_t num) {
 SDState sd_state = SDState::Idle;
 
 SDState get_sd_state(bool refresh) {
+#ifdef SCREEN_CARD_JOB
+    if (card_job.busy()) {
+        return SDState::BusyJob;  // nobody else may use or unmount the card
+    }
+#endif
     if (SDCARD_DET_PIN != UNDEFINED_PIN) {
         if (digitalRead(SDCARD_DET_PIN) != SDCARD_DET_VAL) {
             sd_state = SDState::NotPresent;

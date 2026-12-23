@@ -1,6 +1,7 @@
 #pragma once
 
 #include "LinkCheck.h"
+#include "CardJob.h"
 
 /*
   Serial.h - Header for system level commands and real-time processes
@@ -64,4 +65,19 @@ void serial_web_input_into_buffer(uint8_t *data);
 
 #ifdef MKS_SERIAL_SCREEN
 extern LinkCheck screen_check;  // checksums on job lines from the serial screen
+
+#    ifdef ENABLE_SD_CARD
+// Programs the screen copies to the SD card (CardJob.h, CardJob.cpp)
+#        define SCREEN_CARD_JOB
+const uint32_t CARD_JOB_SCREEN_LOST_MS = 3000;  // no status request for this long puts the job on hold
+
+extern CardJob card_job;
+
+Error card_job_begin();
+Error card_job_start();
+void  card_job_run_line();
+void  card_job_heard();
+void  card_job_watch();
+void  card_job_status(char* to, size_t size);
+#    endif
 #endif

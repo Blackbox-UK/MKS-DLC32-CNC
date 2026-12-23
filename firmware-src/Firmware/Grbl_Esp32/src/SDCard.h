@@ -30,6 +30,7 @@ enum class SDState : uint8_t {
     BusyPrinting  = 2,
     BusyUploading = 3,
     BusyParsing   = 4,
+    BusyJob       = 5,  // a job from the serial screen (CardJob.h)
 };
 
 extern bool                       SD_ready_next;  // Grbl has processed a line and is waiting for another

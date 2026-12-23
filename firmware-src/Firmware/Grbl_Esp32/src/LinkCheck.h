@@ -18,6 +18,9 @@
     - [RESEND:hh]  the line was damaged, or one before it is missing. Send again from counter hh
     - [LINE:hh]    answer to an empty line, or to one that has been run already: hh is next
   A reset ends it. Other clients, and this one before @S, are not affected.
+
+  @F in place of @S starts a copy to the SD card instead: see CardJob.h. The lines after it are
+  stored, and @R ends the copy and runs it.
 */
 
 #include <stdint.h>
@@ -32,6 +35,9 @@ public:
         Refuse,  // an earlier line was rejected: answer with error()
         Line,    // answer [LINE:next()]
         Resend,  // answer [RESEND:next()]
+        Copy,    // start a copy to the card
+        Store,   // undamaged and next in order: store it (the counter and checksum are cut off)
+        Start,   // the copy is complete: run it
     };
 
     Action line(char* s) {
@@ -42,16 +48,17 @@ public:
         }
         len -= TRAILER;
         bool control = len == 2 && s[0] == '@';
-        if (control && s[1] == 'S') {
-            _next   = seq + 1;
-            _error  = 0;
-            _active = true;
-            return Ok;
+        if (control && (s[1] == 'S' || s[1] == 'F') && !_locked) {
+            _next    = seq + 1;
+            _error   = 0;
+            _copying = s[1] == 'F';
+            _active  = true;
+            return _copying ? Copy : Ok;
         }
         if (!_active) {
             return Plain;  // the G-code parser refuses it
         }
-        if (seq != _next) {
+        if (seq != _next || _locked) {
             return int8_t(seq - _next) < 0 ? Line : Resend;
         }
         if (_error) {
@@ -62,8 +69,11 @@ public:
             _active = false;
             return Ok;
         }
+        if (control && s[1] == 'R' && _copying) {
+            return Start;
+        }
         s[len] = '\0';
-        return Run;
+        return _copying ? Store : Run;
     }
 
     // The result of a line that was run.
@@ -73,7 +83,10 @@ public:
         }
     }
 
-    void    stop() { _active = false; }
+    // While the copied program runs: nothing but answers about lines already taken.
+    void lock() { _locked = true; }
+
+    void    stop() { _active = _locked = _copying = false; }
     bool    active() const { return _active; }
     uint8_t next() const { return _next; }
     uint8_t error() const { return _error; }
@@ -87,6 +100,34 @@ public:
             }
         }
         return c;
+    }
+
+    // Writes a line with its counter, checksum and line end to `to`; returns the length.
+    // Room is needed for TRAILER + 2 more characters than the text has.
+    static size_t frame(char* to, const char* text, uint8_t seq) {
+        static const char digits[] = "0123456789ABCDEF";
+        size_t            len      = strlen(text);
+        memcpy(to, text, len);
+        to[len++]  = '*';
+        to[len++]  = digits[seq >> 4];
+        to[len++]  = digits[seq & 15];
+        uint16_t c = crc(to, len);
+        for (int shift = 12; shift >= 0; shift -= 4) {
+            to[len++] = digits[(c >> shift) & 15];
+        }
+        to[len++] = '\n';
+        to[len]   = '\0';
+        return len;
+    }
+
+    // The reverse, for a line without its line end. False if it is damaged.
+    static bool unframe(char* s, uint8_t& seq) {
+        size_t len = strlen(s);
+        if (!trailer(s, len, seq)) {
+            return false;
+        }
+        s[len - TRAILER] = '\0';
+        return true;
     }
 
 private:
@@ -115,9 +156,11 @@ private:
         return n >= 0 && c >= 0 && crc(s, len - 4) == c;
     }
 
-    volatile bool _active = false;
-    uint8_t       _next   = 0;
-    uint8_t       _error  = 0;
+    volatile bool _active  = false;
+    bool          _copying = false;
+    bool          _locked  = false;
+    uint8_t       _next    = 0;
+    uint8_t       _error   = 0;
 };
 
 // Real-time commands are single characters that act at once, so noise can make one out of a
