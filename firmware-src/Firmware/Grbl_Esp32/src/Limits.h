@@ -44,6 +44,9 @@ void limits_go_home(uint8_t cycle_mask);
 // Check for soft limit violations
 void limits_soft_check(float* target);
 
+// The switches that raised the last hard limit alarm.
+extern volatile AxisMask limits_tripped;
+
 void isr_limit_switches();
 
 // A task that runs after a limit switch interrupt.

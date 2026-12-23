@@ -334,6 +334,31 @@ void protocol_execute_realtime() {
     }
 }
 
+// Says what raised an alarm, where the alarm number alone doesn't.
+static void report_alarm_cause(ExecAlarm alarm) {
+    if (alarm == ExecAlarm::HardLimit) {
+        AxisMask tripped = limits_tripped;
+        grbl_msg_sendf(CLIENT_ALL,
+                       MsgLevel::Info,
+                       "Limit switch:%s%s%s",
+                       bit_istrue(tripped, bit(X_AXIS)) ? " X" : "",
+                       bit_istrue(tripped, bit(Y_AXIS)) ? " Y" : "",
+                       bit_istrue(tripped, bit(Z_AXIS)) ? " Z" : "");
+    } else if (alarm == ExecAlarm::AbortCycle || alarm == ExecAlarm::HomingFailReset) {
+        const char* from = "the board";
+        switch (reset_client) {
+            case CLIENT_SERIAL: from = "USB"; break;
+            case CLIENT_BT: from = "Bluetooth"; break;
+            case CLIENT_WEBUI: from = "the web page"; break;
+            case CLIENT_TELNET: from = "WiFi"; break;
+#ifdef MKS_SERIAL_SCREEN
+            case CLIENT_SCREEN: from = "the screen wire"; break;
+#endif
+        }
+        grbl_msg_sendf(CLIENT_ALL, MsgLevel::Info, "Reset command came from %s", from);
+    }
+}
+
 // Executes run-time commands, when required. This function primarily operates as Grbl's state
 // machine and controls the various real-time features Grbl has to offer.
 // NOTE: Do not alter this unless you know exactly what you are doing!
@@ -345,6 +370,7 @@ void protocol_exec_rt_system() {
         // loop until system reset/abort.
         sys.state = State::Alarm;  // Set system alarm state
         report_alarm_message(alarm);
+        report_alarm_cause(alarm);
         // Halt everything upon a critical event flag. Currently hard and soft limits flag this.
         if ((alarm == ExecAlarm::HardLimit) || (alarm == ExecAlarm::SoftLimit)) {
             // report_feedback_message(Message::CriticalEvent);
