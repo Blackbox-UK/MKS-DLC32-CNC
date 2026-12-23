@@ -101,7 +101,7 @@ class DroScreen(Screen):
                     info += f"   Resent {j.resent}"
                 if j is not None and j.copying:
                     info = "Copying to the DLC32's SD card" + (f"   Resent {j.resent}" if j.resent else "")
-                    line = "Nothing moves yet. The job starts when the copy is checked."
+                    line = "Nothing moves until the copy is checked."
                 if j is not None and j.state == PiJob.PAUSED:
                     info = "A line was rejected. Press Stop."
                 gfx.text(c, info, 24, gfx.DIM, x, r.y + 86, w=w)
