@@ -32,6 +32,7 @@ it also reports only `2022042101`.
 
 | Version | Commit | What changed |
 |---|---|---|
+| 0.5.2 | not tagged yet | Upload page: send G-code to the Pi from a browser at `http://<Pi IP>/`. A file replaced after it was opened is read again before it can run. (0.6.0 is taken by the FluidNC version) |
 | 0.5.1 | not tagged yet | Jog speed buttons follow the controller's limits (`$110`-`$112`), so each one is a different speed on X and Y |
 | 0.5.0 | not tagged yet | Y jog arrows follow the bed: down brings it towards the operator (Y+), up sends it back (Y-) |
 | 0.4.1 | not tagged yet | Probe search is shortened to the Z travel left, so it no longer trips the soft limit alarm |

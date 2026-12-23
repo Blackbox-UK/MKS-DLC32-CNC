@@ -23,6 +23,10 @@ def clean_line(raw):
     return s
 
 
+def _stamp(st):
+    return st.st_ino, st.st_size, st.st_mtime_ns
+
+
 class Job:
     """A loaded G-code file.
 
@@ -45,6 +49,15 @@ class Job:
         self.bounds = None  # (xmin, ymin, zmin, xmax, ymax, zmax) of cutting moves (all moves if none)
         self.est_seconds = 0.0
         self.error = ""
+        self.stamp = None   # what the file looked like when it was read, see changed()
+
+    def changed(self):
+        """True if the file has been replaced since it was read. (A file that is gone, such as on
+        a USB stick that was pulled out, doesn't count: all of it is in memory.)"""
+        try:
+            return self.stamp is not None and _stamp(os.stat(self.path)) != self.stamp
+        except OSError:
+            return False
 
     @property
     def total(self):
@@ -62,6 +75,7 @@ def load(path, rapid_rate=1500.0, max_lines=2_000_000):
     try:
         job.size = os.path.getsize(path)
         with open(path, "r", encoding="utf-8", errors="replace") as f:
+            job.stamp = _stamp(os.fstat(f.fileno()))
             raw_lines = f.readlines()
     except OSError as e:
         job.error = str(e)
