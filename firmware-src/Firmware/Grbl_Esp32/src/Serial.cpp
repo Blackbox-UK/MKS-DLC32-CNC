@@ -258,11 +258,14 @@ bool is_realtime_command(uint8_t data) {
     return cmd == Cmd::Reset || cmd == Cmd::StatusReport || cmd == Cmd::CycleStart || cmd == Cmd::FeedHold;
 }
 
+volatile uint8_t reset_client = CLIENT_ALL;
+
 // Act upon a realtime character
 void execute_realtime_command(Cmd command, uint8_t client) {
     switch (command) {
         case Cmd::Reset:
             grbl_msg_sendf(CLIENT_ALL, MsgLevel::Debug, "Cmd::Reset");
+            reset_client = client;
             mc_reset();  // Call motion control reset routine.
             break;
         case Cmd::StatusReport:
