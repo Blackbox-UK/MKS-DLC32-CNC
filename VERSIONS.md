@@ -19,6 +19,7 @@ pull request.
 
 | Version | Commit | What changed |
 |---|---|---|
+| 1.1.5 | not tagged yet | Job lines from the Pi carry a checksum: damaged ones are refused and asked for again, and nothing runs after a rejected line (`LinkCheck.h`). Needs Pi 0.5.4, works as before with older ones |
 | 1.1.4 | not tagged yet | A limit switch trip is no longer reported as alarm 3, alarms name their cause, and brief noise on a limit switch wire is ignored |
 | 1.1.3 | not tagged yet | Spindle speed follows `$30` (S1000 and above used to be full power), and a stop during speed-up holds |
 | 1.1.2 | not tagged yet | A late jog stop no longer leaves the controller in Idle ignoring every command |
@@ -33,6 +34,7 @@ it also reports only `2022042101`.
 
 | Version | Commit | What changed |
 |---|---|---|
+| 0.5.4 | not tagged yet | With DLC32 1.1.5, every job line carries a counter and checksum, and lines damaged on the wire are sent again. Works as before with older firmware |
 | 0.5.3 | not tagged yet | A job can't be resumed after the controller rejected a line, the Code tab shows that line, files are checked before Run, and `machine_test.py --only wire` counts lines damaged on the way to the DLC32 |
 | 0.5.2 | not tagged yet | Upload page: send G-code to the Pi from a browser at `http://<Pi IP>/`. A file replaced after it was opened is read again before it can run. (0.6.0 is taken by the FluidNC version) |
 | 0.5.1 | not tagged yet | Jog speed buttons follow the controller's limits (`$110`-`$112`), so each one is a different speed on X and Y |

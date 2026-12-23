@@ -125,6 +125,9 @@ python3 tools/screenshots.py            # regenerate docs/screens
   feed hold and it can't be resumed, because the controller skipped that line; an alarm or controller reset ends it. Stop = feed hold, then soft reset once stopped
   (as on the TFT43). The line being cut is found by matching the reported position to the
   toolpath.
+- `cncui/linkcheck.py`: with DLC32 1.1.5 or later, every job line carries a counter and a
+  checksum. The DLC32 refuses a damaged line and the Pi sends it again; the job card shows how
+  many times that happened. Commands sent by hand and jobs from a PC program don't have this.
 - `cncui/estop.py`: the emergency stop page.
 - `cncui/bridge.py`: the network bridge (TCP server for a PC sender).
 - `cncui/status.py`: read-only JSON status for the remote monitor,

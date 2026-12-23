@@ -95,6 +95,8 @@ class DroScreen(Screen):
                        size=26)
             else:
                 info = f"Elapsed {fmt_duration(elapsed)}   Left ~{fmt_duration(left)}"
+                if j is not None and j.resent:
+                    info += f"   Resent {j.resent}"
                 if j is not None and j.state == PiJob.PAUSED:
                     info = "A line was rejected. Press Stop."
                 gfx.text(c, info, 24, gfx.DIM, x, r.y + 86, w=w)

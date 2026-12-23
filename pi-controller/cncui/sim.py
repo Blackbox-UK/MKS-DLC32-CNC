@@ -12,6 +12,7 @@ import time
 
 from .check import LineChecker
 from .gcode import Interpreter, clean_line
+from .linkcheck import Receiver
 
 BANNER = "Grbl 1.3a ['$' for help]"
 
@@ -81,6 +82,7 @@ class SimGrbl:
         self.ssid = "HomeNet"
         self.off = False
         self.noise = None  # function(bytes) -> bytes: damage on the wire to the controller, for tests
+        self.link = None  # Receiver: like DLC32 1.1.5, which checks job lines for damage
         self.es = None  # E-stop: None, "1" button in, "0" released but not reset
         self.surface_mz = -38.0  # probe plate top, machine Z
         self._reset_machine(cold=True)
@@ -99,6 +101,9 @@ class SimGrbl:
         self.pending = collections.deque()  # complete lines waiting to be processed
         self.interp = Interpreter()
         self.interp.pos = self._wpos()
+        if self.link:
+            self.link.active = False
+        self.held_rt = None   # (byte, time): a real-time command inside a checked line
         self.checker = LineChecker()  # rejects bad lines like the firmware
         self.feed_mode_rate = 0.0
         self.ov = [100, 100, 100]
@@ -163,67 +168,80 @@ class SimGrbl:
             if self.noise:
                 data = self.noise(data)
             for b in data:
-                if b == 0x3F:  # ?
-                    self._status()
-                elif b == 0x21:  # !
-                    if self.state in ("Run", "Jog") or self.cur or self.moves:
-                        if self.jogging:
-                            self._jog_cancel()
-                        else:
-                            self.hold = "decel"
-                            self.hold_t = time.monotonic()
-                            self.state = "Hold"
-                elif b == 0x7E:  # ~
-                    if self.hold:
-                        self.hold = None
-                        self.state = "Run" if (self.cur or self.moves or self.sd) else "Idle"
-                        self.last = time.monotonic()
-                elif b == 0x18:
-                    moving = (self.cur or self.moves) and self.hold != "rest"
-                    alarm = self.state == "Alarm"
-                    self._reset_machine()
-                    self.out.append("")
-                    self.out.append(BANNER)
-                    if moving:
-                        self.state = "Alarm"
-                        self.out.append("ALARM:3")
-                    elif alarm:
-                        self.state = "Alarm"
-                        self.out.append("[MSG:'$H'|'$X' to unlock]")
-                    self.rx.clear()
-                elif b == 0x85:
-                    if self.jogging:
-                        self._jog_cancel()
-                elif b in (0x90, 0x91, 0x92, 0x93, 0x94):
-                    d = {0x91: 10, 0x92: -10, 0x93: 1, 0x94: -1}.get(b)
-                    self.ov[0] = 100 if d is None else max(10, min(200, self.ov[0] + d))
-                elif b in (0x95, 0x96, 0x97):
-                    self.ov[1] = {0x95: 100, 0x96: 50, 0x97: 25}[b]
-                elif b in (0x99, 0x9A, 0x9B, 0x9C, 0x9D):
-                    d = {0x9A: 10, 0x9B: -10, 0x9C: 1, 0x9D: -1}.get(b)
-                    self.ov[2] = 100 if d is None else max(10, min(200, self.ov[2] + d))
-                elif b == 0xA0:
-                    self.flood = not self.flood
-                elif b == 0xA1:
-                    self.mist = not self.mist
-                elif b in (10, 13):
-                    if self.rx:
-                        line = self.rx.decode("utf-8", "replace")
-                        self.rx.clear()
-                        self.pending.append(line)
-                        self.received.append(line)
-                elif b < 0x80:
-                    self.rx.append(b)
+                if self.link and self.link.active and b != 0x3F:
+                    if b in (0x21, 0x7E, 0x18) or b >= 0x80:
+                        if self.rx:
+                            self.held_rt = (b, time.monotonic())
+                            continue
+                    else:
+                        self.held_rt = None  # the line goes on: it was noise
+                self._byte(b)
             backlog = len(self.rx) + sum(len(x) + 1 for x in self.pending)
             self.rx_peak = max(self.rx_peak, backlog)
             if backlog > self.RX:
                 self.overflow = True
             self._process()
 
+    def _byte(self, b):
+        if b == 0x3F:  # ?
+            self._status()
+        elif b == 0x21:  # !
+            if self.state in ("Run", "Jog") or self.cur or self.moves:
+                if self.jogging:
+                    self._jog_cancel()
+                elif not self.hold:
+                    self.hold = "decel"
+                    self.hold_t = time.monotonic()
+                    self.state = "Hold"
+        elif b == 0x7E:  # ~
+            if self.hold:
+                self.hold = None
+                self.state = "Run" if (self.cur or self.moves or self.sd) else "Idle"
+                self.last = time.monotonic()
+        elif b == 0x18:
+            moving = (self.cur or self.moves) and self.hold != "rest"
+            alarm = self.state == "Alarm"
+            self._reset_machine()
+            self.out.append("")
+            self.out.append(BANNER)
+            if moving:
+                self.state = "Alarm"
+                self.out.append("ALARM:3")
+            elif alarm:
+                self.state = "Alarm"
+                self.out.append("[MSG:'$H'|'$X' to unlock]")
+            self.rx.clear()
+        elif b == 0x85:
+            if self.jogging:
+                self._jog_cancel()
+        elif b in (0x90, 0x91, 0x92, 0x93, 0x94):
+            d = {0x91: 10, 0x92: -10, 0x93: 1, 0x94: -1}.get(b)
+            self.ov[0] = 100 if d is None else max(10, min(200, self.ov[0] + d))
+        elif b in (0x95, 0x96, 0x97):
+            self.ov[1] = {0x95: 100, 0x96: 50, 0x97: 25}[b]
+        elif b in (0x99, 0x9A, 0x9B, 0x9C, 0x9D):
+            d = {0x9A: 10, 0x9B: -10, 0x9C: 1, 0x9D: -1}.get(b)
+            self.ov[2] = 100 if d is None else max(10, min(200, self.ov[2] + d))
+        elif b == 0xA0:
+            self.flood = not self.flood
+        elif b == 0xA1:
+            self.mist = not self.mist
+        elif b in (10, 13):
+            if self.rx or (self.link and self.link.active):
+                line = self.rx.decode("utf-8", "replace")
+                self.rx.clear()
+                self.pending.append(line)
+                self.received.append(line)
+        elif b < 0x80:
+            self.rx.append(b)
+
     def readline(self, timeout):
         end = time.monotonic() + timeout
         while True:
             with self.lock:
+                if self.held_rt and time.monotonic() - self.held_rt[1] > 0.01:
+                    b, self.held_rt = self.held_rt[0], None
+                    self._byte(b)
                 if not self.off:
                     self._update()
                 if self.out:
@@ -275,6 +293,23 @@ class SimGrbl:
             line = self.pending.popleft()
             if self.sd and not line.startswith("$"):
                 self.out.append("error:120")
+                continue
+            if self.link:
+                action, line = self.link.line(line)
+                if action in ("line", "resend"):
+                    self.out.append(f"[{action.upper()}:{self.link.next:02X}]")
+                    continue
+                if action == "ok":
+                    self._ok()
+                    continue
+                if action == "refuse":
+                    self._err(self.link.error)
+                    continue
+                n = len(self.out)
+                self._command(line.strip())
+                err = next((x for x in list(self.out)[n:] if x.startswith("error:")), None)
+                if action == "run" and err:
+                    self.link.error = int(err[6:])
                 continue
             self._command(line.strip())
 
@@ -393,7 +428,7 @@ class SimGrbl:
                 self.out.append(f"${k}={self.settings[k]}")
             self._ok()
         elif u == "$I":
-            self.out.append("[VER:1.3a.20220421:]")
+            self.out.append("[VER:1.1.2022042101-v1.1.5:]" if self.link else "[VER:1.3a.20220421:]")
             self.out.append("[OPTIONS:V,15,128]")
             self._ok()
         elif u == "$G":

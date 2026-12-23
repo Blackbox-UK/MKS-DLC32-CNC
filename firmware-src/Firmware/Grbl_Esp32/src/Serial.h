@@ -1,5 +1,7 @@
 #pragma once
 
+#include "LinkCheck.h"
+
 /*
   Serial.h - Header for system level commands and real-time processes
   Part of Grbl
@@ -59,3 +61,7 @@ extern volatile uint8_t reset_client;
 // mks
 void serila_write_into_buffer(uint8_t *data);
 void serial_web_input_into_buffer(uint8_t *data);
+
+#ifdef MKS_SERIAL_SCREEN
+extern LinkCheck screen_check;  // checksums on job lines from the serial screen
+#endif

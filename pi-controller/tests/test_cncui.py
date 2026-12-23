@@ -3,6 +3,7 @@
 Run:  python3 -m unittest discover -s tests   (from the pi-controller folder)
 """
 import os
+import random
 import sys
 import tempfile
 import time
@@ -14,6 +15,7 @@ os.environ["SDL_VIDEODRIVER"] = "dummy"
 
 from cncui import gcode  # noqa: E402
 from cncui import grbl as G  # noqa: E402
+from cncui import linkcheck  # noqa: E402
 from cncui.app import App, load_config  # noqa: E402
 from cncui.check import LineChecker  # noqa: E402
 from cncui.link import SimLink, _LineBuffer  # noqa: E402
@@ -211,6 +213,96 @@ class GrblTest(unittest.TestCase):
         g.send("$Net/Pass=hunter2")
         self.assertTrue(wait(lambda: g.queue_idle()))
         self.assertFalse(any("hunter2" in t for _, t in g.log))
+
+
+class LinkCheckTest(unittest.TestCase):
+    """Job lines with a counter and checksum, as with DLC32 1.1.5."""
+
+    def setUp(self):
+        self.sim = SimGrbl(speed=200.0, start_in_alarm=False)
+        self.sim.link = linkcheck.Receiver()
+        self.ran = []
+        command = self.sim._command
+
+        def record(line):
+            if self.sim.link.active:
+                self.ran.append(line)
+            command(line)
+        self.sim._command = record
+        self.g = G.Grbl(SimLink(self.sim), status_ms=50)
+        self.g.start()
+        self.assertTrue(wait(lambda: self.g.modal and self.g.queue_idle() and self.g.state == G.ST_IDLE))
+
+    def tearDown(self):
+        self.g.shutdown()
+
+    def finish(self, lines, noise=None, timeout=60):
+        job = make_job(lines)
+        self.sim.noise = noise
+        self.assertTrue(self.g.start_job(job))
+        self.assertTrue(wait(lambda: not self.g.job.active, timeout), (self.g.job.sent, list(self.g.log)[-5:]))
+        self.sim.noise = None
+        self.assertEqual(self.g.job.state, G.PiJob.DONE, self.g.job.error_msg)
+        self.assertEqual(self.ran, [x.replace(" ", "") for x in job.lines])  # all, once, in order
+        self.assertFalse(self.sim.link.active)
+
+    def test_supported(self):
+        for v, ok in (("Grbl 1.1.2022042101-v1.1.4", False), ("Grbl 1.1.2022042101-v1.1.5", True),
+                      ("Grbl 1.1.2022042101-v1.10.0", True), ("Grbl 1.1.2022042101", False), ("Grbl 4.1.1", False)):
+            self.assertEqual(linkcheck.supported(v), ok, v)
+
+    def test_clean_wire(self):
+        self.finish(demo_program() * 6)  # the counter wraps
+        self.assertEqual(self.g.job.resent, 0)
+        self.assertFalse(self.sim.overflow)
+        self.g.send("G0 X1")  # plain lines work again
+        self.assertTrue(wait(lambda: "G0 X1" in self.sim.received))
+
+    def test_noisy_wire_runs_every_line_once(self):
+        rng = random.Random(3)
+
+        def noise(data):
+            return bytes(b ^ (1 << rng.randrange(8)) if rng.random() < 1 / 400 else b for b in data)
+        self.finish(demo_program() * 3, noise)
+        self.assertGreater(self.g.job.resent, 3)
+        self.assertNotIn("Controller reset", self.g.job.error_msg)
+
+    def test_lost_line_end_and_start(self):
+        n = [0]
+
+        def noise(data):
+            n[0] += data.endswith(b"\n") and len(data) > 1
+            return data.replace(b"\n", b"K") if n[0] in (1, 9) else data
+        self.finish(demo_program(), noise)
+
+    def test_rejected_line_stops_everything_after_it(self):
+        job = make_job(["G21 G90", "G0 X0 Y0", "F600"] + ["G1 X1", "G1 X0"] * 40)
+        job.lines[10] = "G1 X1 J3"  # as if the file check had missed it
+        self.g.start_job(job)
+        self.assertTrue(wait(lambda: self.g.job.state == G.PiJob.PAUSED, 10))
+        time.sleep(0.3)
+        self.assertEqual(self.ran[-1], "G1X1J3")
+        self.assertIn("Line 11: error 36", self.g.job.error_msg)
+        self.g.stop_job()
+        self.assertTrue(wait(lambda: self.g.job.state == G.PiJob.ABORTED, 8))
+        self.assertTrue(wait(lambda: self.g.state == G.ST_IDLE, 5))
+
+    def test_stop_works_after_a_lost_line_end(self):
+        self.sim.speed = 1.0
+        self.g.start_job(make_job(["G21 G90", "F60"] + ["G1 X50", "G1 X0"] * 40))
+        self.assertTrue(wait(lambda: self.g.state == G.ST_RUN))
+        self.sim.receive(b"G1X")
+        self.g.stop_job()
+        self.assertTrue(wait(lambda: self.g.job.state == G.PiJob.ABORTED, 3))
+        self.assertTrue(wait(lambda: not self.sim.moves and self.sim.state == "Idle", 2))
+
+    def test_hopeless_wire_gives_up(self):
+        self.g.LINK_QUIET = 0.02
+        self.g.start_job(make_job(demo_program()))
+        self.assertTrue(wait(lambda: self.g.job.accepted > 5))
+        self.sim.noise = lambda data: data.replace(b"*", b"+")
+        self.assertTrue(wait(lambda: self.g.job.state == G.PiJob.PAUSED, 20))
+        self.assertIn("too noisy", self.g.job.error_msg)
 
 
 class LineCheckTest(unittest.TestCase):

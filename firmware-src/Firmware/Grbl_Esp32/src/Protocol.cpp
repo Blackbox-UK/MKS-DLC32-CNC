@@ -106,6 +106,34 @@ bool can_park() {
         homing_enable->get() && !spindle->inLaserMode();
 }
 
+#ifdef MKS_SERIAL_SCREEN
+// A line from the serial screen, which may carry a checksum (see LinkCheck.h).
+static void execute_screen_line(char* line) {
+    LinkCheck::Action action = screen_check.line(line);
+    switch (action) {
+        case LinkCheck::Plain:
+        case LinkCheck::Run: {
+            Error result = execute_line(line, CLIENT_SCREEN, WebUI::AuthenticationLevel::LEVEL_GUEST);
+            if (action == LinkCheck::Run) {
+                screen_check.result(static_cast<uint8_t>(result));
+            }
+            report_status_message(result, CLIENT_SCREEN);
+            break;
+        }
+        case LinkCheck::Ok:
+            report_status_message(Error::Ok, CLIENT_SCREEN);
+            break;
+        case LinkCheck::Refuse:
+            report_status_message(static_cast<Error>(screen_check.error()), CLIENT_SCREEN);
+            break;
+        case LinkCheck::Line:
+        case LinkCheck::Resend:
+            grbl_sendf(CLIENT_SCREEN, "[%s:%02X]\r\n", action == LinkCheck::Line ? "LINE" : "RESEND", screen_check.next());
+            break;
+    }
+}
+#endif
+
 /*
   GRBL PRIMARY LOOP:
 */
@@ -116,6 +144,9 @@ void protocol_main_loop() {
 
     client_reset_read_buffer(CLIENT_ALL);
     empty_lines();
+#ifdef MKS_SERIAL_SCREEN
+    screen_check.stop();
+#endif
     //uint8_t client = CLIENT_SERIAL; // default client
     // Perform some machine checks to make sure everything is good to go.
 #ifdef CHECK_LIMITS_AT_INIT
@@ -249,6 +280,13 @@ void protocol_main_loop() {
                         line = client_lines[client].buffer;
 #ifdef REPORT_ECHO_RAW_LINE_RECEIVED
                         report_echo_line_received(line, client);
+#endif
+#ifdef MKS_SERIAL_SCREEN
+                        if (client == CLIENT_SCREEN) {
+                            execute_screen_line(line);
+                            empty_line(client);
+                            break;
+                        }
 #endif
                         // auth_level can be upgraded by supplying a password on the command line
                         report_status_message(execute_line(line, client, WebUI::AuthenticationLevel::LEVEL_GUEST), client);
