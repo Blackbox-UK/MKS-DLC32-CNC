@@ -26,6 +26,8 @@ class JogScreen(Screen):
         self.steps = [float(s) for s in cfg.get("jog", "steps").split(",") if s.strip()]
         self.feeds = [int(float(s)) for s in cfg.get("jog", "feeds").split(",") if s.strip()]
         self.z_feed_max = cfg.getfloat("jog", "z_feed_max")
+        # the bed moves in Y, not the tool: down = bed towards the operator = Y+
+        self.y_up = -1 if cfg.getboolean("jog", "y_follows_bed") else 1
         self.step_i = min(1, len(self.steps) - 1)
         self.feed_i = min(1, len(self.feeds) - 1)
         self.hold_mode = False  # jog while the arrow is held
@@ -121,10 +123,10 @@ class JogScreen(Screen):
                      align="right")
         P, S = PAD, PAD + GAP
         y0 = PAD_Y
-        self.arrow(ui, "yp", (X0 + S, y0, P, P), "up", 1, 1, mv)
+        self.arrow(ui, "y_up", (X0 + S, y0, P, P), "up", 1, self.y_up, mv)
         self.arrow(ui, "xm", (X0, y0 + S, P, P), "left", 0, -1, mv)
         self.arrow(ui, "xp", (X0 + 2 * S, y0 + S, P, P), "right", 0, 1, mv)
-        self.arrow(ui, "ym", (X0 + S, y0 + 2 * S, P, P), "down", 1, -1, mv)
+        self.arrow(ui, "y_down", (X0 + S, y0 + 2 * S, P, P), "down", 1, -self.y_up, mv)
         ui.add("jstop", (X0 + S, y0 + S, P, P), "", "stop", gfx.RED, enabled=g.state == G.ST_JOG,
                on_click=g.jog_cancel, icon_size=60)
         ui.add("zero_xy", (X0, y0, P, P), "XY", "zero", enabled=mv, size=28, stack=True,

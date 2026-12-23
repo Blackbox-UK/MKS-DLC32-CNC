@@ -35,6 +35,9 @@ fps = 20
 steps = 0.1, 1, 10, 50
 feeds = 300, 1000, 2500
 z_feed_max = 600
+# yes = the Y arrows show which way the bed moves: down brings it towards you (Y+), up sends it back (Y-).
+# no = up is Y+, down is Y-. Only the two buttons change, never the Y axis itself.
+y_follows_bed = yes
 
 [probe]
 # plate thickness (Z is set to this at contact), feed, max distance, lift after
