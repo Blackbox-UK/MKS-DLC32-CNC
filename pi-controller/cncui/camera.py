@@ -2,7 +2,7 @@
 
 Frames come from the webcam through pygame.camera (Video4Linux2, no extra packages). The
 camera only runs while someone is looking: the Camera tab is open, or a browser is watching
-the stream. Otherwise it is closed, so it costs nothing while a job runs on the DRO tab.
+the stream or the web page (web/index.html, which asks for one snapshot after another). Otherwise it is closed, so it costs nothing while a job runs on the DRO tab.
 
 The stream is plain MJPEG over HTTP (default port 8080):
     http://<pi-ip>:8080/            page with the live picture
@@ -20,6 +20,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pygame
 
 IDLE_CLOSE_S = 3.0     # close the camera this long after the last viewer goes away
+SNAP_S = 0.2           # time between frames when only snapshots are wanted (the web page) ...
+SNAP_BUSY_S = 1.0      # ... and while a job is being sent, which must not be held up
 RETRY_S = 3.0          # look for / reopen the camera this often after a failure
 
 
@@ -61,6 +63,8 @@ class Camera:
         self.size = None
         self.status = "off"        # off / starting / on / none / error text
         self.view_until = 0.0      # the Camera tab keeps pushing this forward
+        self.busy = lambda: False  # True while a job is being sent from here
+        self.snap_until = 0.0      # a browser is asking for snapshots
         self.clients = 0           # browsers watching the stream
         self._clients_lock = threading.Lock()
         self._jpeg = (None, -1)    # (bytes, seq)
@@ -78,8 +82,19 @@ class Camera:
         with self._clients_lock:
             self.clients += n
 
-    def _wanted(self):
+    def want_snapshot(self):
+        self.snap_until = time.monotonic() + IDLE_CLOSE_S
+
+    def _live(self):
         return self.clients > 0 or time.monotonic() < self.view_until
+
+    def _wanted(self):
+        return self._live() or time.monotonic() < self.snap_until
+
+    def _period(self):
+        if self._live():
+            return self.period
+        return max(self.period, SNAP_BUSY_S if self.busy() else SNAP_S)
 
     # ---------------------------------------------------------------- capture thread
     def _pick_device(self):
@@ -144,9 +159,14 @@ class Camera:
                 self.seq += 1
                 self._new.notify_all()
             # don't read faster than needed (the camera keeps the newest frame)
-            rest = self.period - (time.monotonic() - now)
-            if rest > 0:
-                time.sleep(rest)
+            period = self._period()
+            end = now + period
+            while time.monotonic() < end and not self._stop.is_set():
+                time.sleep(min(0.05, max(0.0, end - time.monotonic())))
+                if self._live():      # someone opened the Camera tab or the stream
+                    end = min(end, now + self.period)
+            if period > self.period:
+                _drop_old_frames(cam)
         if cam is not None:
             _close(cam)
 
@@ -183,6 +203,17 @@ def _open_pygame_camera(dev, size):
     cam = pygame.camera.Camera(dev, size, "RGB")
     cam.start()
     return cam
+
+
+def _drop_old_frames(cam):
+    """The driver has kept up to two frames from just after the last read. Without this a slow
+    reader would always see the past. get_raw() skips the slow conversion to a picture."""
+    try:
+        for _ in range(2):
+            if cam.query_image():
+                cam.get_raw()
+    except Exception:  # noqa: BLE001 - reported by the next read
+        pass
 
 
 def _close(cam):
@@ -223,21 +254,22 @@ def make_handler(camera):
             elif path in ("/stream", "/stream.mjpg", "/video"):
                 self._stream()
             elif path in ("/snapshot", "/snapshot.jpg"):
-                camera.add_client(1)
+                camera.want_snapshot()
+                # a fresh one, not one from minutes ago
+                seq = camera.seq
+                deadline = time.monotonic() + 6.0
+                while camera.seq == seq and time.monotonic() < deadline:
+                    camera.want_snapshot()
+                    camera.wait_frame(seq, 0.5)
+                if camera.seq == seq:
+                    self.send_error(503, "No camera picture")
+                    return
+                data = camera.jpeg()
                 try:
-                    seq = camera.seq
-                    deadline = time.monotonic() + 6.0
-                    while camera.frame is None and time.monotonic() < deadline:
-                        seq = camera.wait_frame(seq, 0.5)
-                    if camera.frame is None:
-                        self.send_error(503, "No camera picture")
-                        return
-                    camera.wait_frame(seq, 1.0)   # a fresh one, not one from minutes ago
-                    data = camera.jpeg()
                     self._head("image/jpeg", len(data))
                     self.wfile.write(data)
-                finally:
-                    camera.add_client(-1)
+                except OSError:
+                    pass
             else:
                 self.send_error(404)
 
@@ -301,6 +333,12 @@ def start_camera(app):
     except ValueError:
         w, h = 640, 480
     cam = Camera(dev, (w, h), flip=cfg.getint("camera", "rotate") % 360 == 180, fps=cfg.getint("camera", "fps"))
+
+    def sending():
+        g = app.grbl
+        return (g.job is not None and g.job.active) or (g.remote is not None and g.remote.streaming)
+
+    cam.busy = sending
     server = None
     port = cfg.getint("camera", "stream_port")
     if port:

@@ -35,6 +35,7 @@ it also reports only `2022042101`.
 
 | Version | Commit | What changed |
 |---|---|---|
+| 0.5.5 | not tagged yet | The web page at `http://<Pi IP>/` is now a dashboard: live job progress, position and webcam, next to the upload |
 | 0.5.4 | not tagged yet | With DLC32 1.1.5, every job line carries a counter and checksum, and lines damaged on the wire are sent again. Works as before with older firmware |
 | 0.5.3 | not tagged yet | A job can't be resumed after the controller rejected a line, the Code tab shows that line, files are checked before Run, and `machine_test.py --only wire` counts lines damaged on the way to the DLC32 |
 | 0.5.2 | not tagged yet | Upload page: send G-code to the Pi from a browser at `http://<Pi IP>/`. A file replaced after it was opened is read again before it can run. (0.6.0 is taken by the FluidNC version) |

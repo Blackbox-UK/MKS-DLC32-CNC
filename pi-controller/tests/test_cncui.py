@@ -757,6 +757,56 @@ class CameraTest(unittest.TestCase):
         finally:
             C._open_pygame_camera = old
 
+    def test_snapshots_are_slow_while_sending_a_job(self):
+        from cncui import camera as C
+
+        class RealisticCam(FakeCam):
+            """Keeps two frames for the reader, like the driver, and drops the rest."""
+            def __init__(self, dev, size):
+                super().__init__(dev, size)
+                self.kept, self.last, self.raws = [], time.monotonic(), 0
+
+            def query_image(self):
+                now = time.monotonic()
+                if now - self.last > 0.03 and len(self.kept) < 2:
+                    self.kept.append(now)
+                    self.last = now
+                return bool(self.kept)
+
+            def get_image(self):
+                self.taken = self.kept.pop(0)
+                return super().get_image()
+
+            def get_raw(self):
+                self.kept.pop(0)
+                self.raws += 1
+
+        cams = []
+        cam = C.Camera("/dev/null", opener=lambda *a: cams.append(RealisticCam(*a)) or cams[-1])
+        self.addCleanup(cam.close)
+
+        def frames(seconds):
+            start, end = cam.seq, time.monotonic() + seconds
+            while time.monotonic() < end:
+                cam.want_snapshot()
+                time.sleep(0.02)
+            return cam.seq - start
+
+        frames(0.5)
+        self.assertIn(frames(2.0), range(7, 12))       # 5 a second
+        cam.busy = lambda: True
+        frames(1.0)
+        self.assertIn(frames(3.0), range(2, 5))        # 1 a second
+        seq = cam.seq
+        cam.want_snapshot()
+        cam.wait_frame(seq, 2.0)
+        self.assertLess(time.monotonic() - cams[0].taken, 0.3)   # and not an old one
+        cam.want(3.0)                                  # the Camera tab still gets full speed
+        time.sleep(0.3)
+        seq = cam.seq
+        time.sleep(1.0)
+        self.assertGreater(cam.seq - seq, 9)
+
     def test_no_camera_no_tab(self):
         from cncui.app import App, load_config
 
@@ -815,6 +865,7 @@ class UploadPageTest(unittest.TestCase):
     """The web page that puts G-code on the Pi."""
 
     def setUp(self):
+        from cncui.status import status
         from cncui.webfiles import FileServer
 
         tmp = tempfile.TemporaryDirectory()
@@ -828,7 +879,8 @@ class UploadPageTest(unittest.TestCase):
         self.app = App(cfg, link=SimLink(SimGrbl(speed=20.0, start_in_alarm=False)), headless=True)
         self.app.grbl.start()
         self.addCleanup(self.app.grbl.shutdown)
-        self.srv = FileServer(self.dir, 0, "127.0.0.1", on_file=self.app.uploads.append)
+        self.srv = FileServer(self.dir, 0, "127.0.0.1", on_file=self.app.uploads.append,
+                              status=lambda: status(self.app))
         self.addCleanup(self.srv.close)
         self.port = self.srv.httpd.server_address[1]
         self.files = next(s for s in self.app.screens if s.name == "files")
@@ -854,12 +906,30 @@ class UploadPageTest(unittest.TestCase):
 
         self.assertEqual(os.listdir(self.dir), [])
         self.app.show_name("files")
-        self.assertIn(b"Send G-code", self.request("GET", "/")[1])
+        self.assertIn(b"G-code files", self.request("GET", "/")[1])
         self.assertEqual(self.put("test pi\u00e8ce #1.nc", b"G21\nG1 X5 F300\n"), 200)
         self.app.check_uploads()
         self.assertEqual([e[1] for e in self.files.entries], ["test pi\u00e8ce #1.nc"])
         self.assertEqual([(f["name"], f["size"]) for f in json.loads(self.request("GET", "/api/files")[1])],
                          [("test pi\u00e8ce #1.nc", 15)])
+
+    def job_status(self):
+        import json
+
+        return json.loads(self.request("GET", "/api/status")[1])["job"]
+
+    def test_progress_of_pi_and_sd_jobs(self):
+        g = self.app.grbl
+        self.assertTrue(wait(lambda: g.connected and g.settings and g.can_move))
+        self.assertIsNone(self.job_status())
+        g.start_job(gcode.load(os.path.join(HERE, "..", "samples", "demo-engrave.nc")))
+        self.assertTrue(wait(lambda: 0 < (self.job_status()["pct"] or 0) < 100))
+        self.assertEqual((self.job_status()["state"], self.job_status()["error"]), ("running", ""))
+        self.assertTrue(wait(lambda: self.job_status()["state"] == "done", 20))
+        g.job = None
+        g.handle_line("<Run|WPos:5.000,6.000,7.000|FS:500,8000|SD:12.50,/a.nc|SDLn:42:G1 X1>")
+        j = self.job_status()
+        self.assertEqual((j["source"], j["file"], j["line"], j["pct"], j["error"]), ("dlc32-sd", "a.nc", 42, 12.5, ""))
 
     def test_refused(self):
         for name in ("../x.nc", "..\\x.nc", "/etc/x.nc", ".x.nc", "x.exe", "x", "", "a\nb.nc"):

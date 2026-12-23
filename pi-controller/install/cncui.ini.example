@@ -92,7 +92,7 @@ stream_port = 8080
 port = 8081
 
 [web]
-# Page to send G-code files to the Pi from a browser: http://<Pi IP>/ (port 80; 0 = off).
+# Web page: live job progress, webcam, and sending G-code files to the Pi. http://<Pi IP>/ (port 80; 0 = off).
 # It can add files to the G-code folder, or replace them. It can't start a job or delete anything.
 # Anyone on your network can use it.
 port = 80
