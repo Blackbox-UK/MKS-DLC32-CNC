@@ -1,4 +1,6 @@
 """Jog: X/Y/Z by step or hold-to-jog, speeds, homing, zero, go to zero, probe Z, unlock."""
+import math
+
 import pygame
 
 from .. import gfx
@@ -82,16 +84,26 @@ class JogScreen(Screen):
         f = cfg.getfloat("probe", "feed")
         dist = cfg.getfloat("probe", "distance")
         up = cfg.getfloat("probe", "retract")
+        g = self.grbl
+        note = ""
+        if g.settings.get("20", "0") == "1":
+            # the controller refuses a probe move that could pass the soft limit, even if the plate is nearer
+            room = self.hold_distance(2, -1)
+            if room < 1.0:
+                g.set_msg("No Z travel left to probe", True)
+                return
+            if room < dist:
+                dist = math.floor(room * 10) / 10
+                note = " (all the Z travel left)"
 
         def run():
-            g = self.grbl
             g.send(f"G38.2 G91 Z-{fmt(dist, 2)} F{fmt(f, 0)}")
             g.send(f"G10 L20 P0 Z{fmt(t, 3)}")
             g.send(f"G91 G0 Z{fmt(up, 2)}")
             g.send("G90")
 
-        self.app.confirm("Probe Z?", f"Plate under the tool and clip attached. Probes down up to {dist:g} mm at "
-                         f"{f:g} mm/min, sets Z = {t:g} mm (plate thickness) at contact, then lifts {up:g} mm.",
+        self.app.confirm("Probe Z?", f"Plate under the tool and clip attached. Probes down up to {dist:g} mm{note} "
+                         f"at {f:g} mm/min, sets Z = {t:g} mm (plate thickness) at contact, then lifts {up:g} mm.",
                          "Probe", gfx.GREEN, run, icon="probe")
 
     # ---------------------------------------------------------------- drawing

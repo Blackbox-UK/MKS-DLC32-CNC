@@ -244,6 +244,62 @@ class UITest(unittest.TestCase):
             app.grbl.shutdown()
 
 
+class ProbeSoftLimitTest(unittest.TestCase):
+    """With soft limits on, the probe search must end inside the Z travel."""
+
+    def setUp(self):
+        from cncui.app import App, load_config
+
+        self.sim = SimGrbl(speed=20.0, start_in_alarm=False)
+        self.sim.settings.update({"20": "1", "23": "0", "132": "40.000"})
+        self.sim.surface_mz = -33.0
+        self.app = App(load_config(None), link=SimLink(self.sim), headless=True)
+        self.app.cfg.set("probe", "distance", "15")
+        self.g = self.app.grbl
+        self.g.start()
+        self.assertTrue(wait(lambda: self.g.connected and self.g.settings.get("132") and self.g.queue_idle()))
+
+    def tearDown(self):
+        self.g.shutdown()
+
+    def at(self, z):
+        self.sim.mpos[2] = z
+        self.assertTrue(wait(lambda: abs(self.g.mpos[2] - z) < 0.01))
+
+    def probe(self):
+        self.app.show_name("jog")
+        self.app.screen.ask_probe()
+        if self.app.overlay is None:
+            return None
+        self.app.draw()
+        b = next(b for b in self.app.ui.buttons if b.key == "cf_ok")
+        self.app.ui.touch_down(*b.rect.center)
+        self.app.ui.touch_up(*b.rect.center)
+        self.assertTrue(wait(lambda: any(c.startswith("G38.2") for c in self.sim.received)))
+        return next(c for c in self.sim.received if c.startswith("G38.2"))
+
+    def test_too_far_alarms(self):
+        self.at(-30.0)
+        self.g.send("G38.2 G91 Z-15 F80")
+        self.assertTrue(wait(lambda: self.g.state == G.ST_ALARM and self.g.alarm_code == 2))
+
+    def test_search_is_shortened(self):
+        self.at(-30.0)
+        self.assertIn("Z-9.8", self.probe())
+        # touches at -33, then lifts 5
+        self.assertTrue(wait(lambda: self.g.probe is not None and abs(self.g.mpos[2] + 28.0) < 0.05, 15), self.g.mpos)
+        self.assertNotEqual(self.g.state, G.ST_ALARM)
+
+    def test_enough_room_is_left_alone(self):
+        self.at(-20.0)
+        self.assertIn("Z-15", self.probe())
+
+    def test_no_room(self):
+        self.at(-39.5)
+        self.assertIsNone(self.probe())
+        self.assertTrue(self.g.msg_err)
+
+
 class IdleTest(unittest.TestCase):
     """Screen saver after 10 minutes, screen off after 30, and never while something runs."""
 
