@@ -23,7 +23,7 @@ screen are tested against a built-in simulated controller (`tests/`, `tools/scre
 |---|---|
 | DRO | big live X/Y/Z work position + machine position; tap a number to type a position for that axis, Ø buttons zero it; feed, spindle, overrides, modal state, pins; Home, Unlock (in alarm), Zero XYZ, Go to 0. During a job: file, progress bar, elapsed and estimated time left, the line being cut, pause / resume, stop (asks first: feed hold, then reset once stopped), feed and spindle override. Toolpath preview with the part already cut in green and the tool position live |
 | Jog | X/Y/Z arrows by step (0.1 / 1 / 10 / 50 mm) or **Hold to jog** (moves while your finger is down, stops on release, never past the soft limits), Y arrows follow the bed (down = towards you, Y+), speeds that follow the controller's own limits (two set speeds, and Max = each axis's top speed from `$110`-`$112`), home all / X / Y / Z, zero XY / Z, go to XY zero, probe Z (asks first), unlock |
-| Files | **Pi**: G-code in `~/gcode` and on USB sticks, streamed from the Pi (with preview, size, time estimate and live line tracking). **SD card**: files on the DLC32's card (`$SD/List`, `$SD/Run`). Run asks first |
+| Files | **Pi**: G-code in `~/gcode` and on USB sticks, run from the SD card in the DLC32 (the Pi copies the job there first), or streamed from the Pi if there is no card (with preview, size, time estimate and live line tracking). **SD card**: files on the DLC32's card (`$SD/List`, `$SD/Run`). Run asks first |
 | Tool | spindle off / 25 / 50 / 75 / 100 % of `$30` / any rpm, flood and mist, feed / spindle / rapid overrides |
 | Code | console of what was sent and received, the job's current line, keyboard to send any command (with history), quick `$$ $# $G $I ?` |
 | Camera | (when a USB webcam is plugged in) live picture of the machine with X/Y/Z, the job card, pause / resume, stop and feed override under it. The same picture streams to a browser on a PC or phone at `http://<Pi IP>:8080` |
@@ -128,6 +128,12 @@ python3 tools/screenshots.py            # regenerate docs/screens
 - `cncui/linkcheck.py`: with DLC32 1.1.5 or later, every job line carries a counter and a
   checksum. The DLC32 refuses a damaged line and the Pi sends it again; the job card shows how
   many times that happened. Commands sent by hand and jobs from a PC program don't have this.
+  With DLC32 1.2.0 and a FAT32 SD card in it, the same checked lines are first copied to the card
+  while the machine is at rest, and the DLC32 runs the job from there (`CardJob.h` in the firmware).
+  The Pi then only asks for the status and sends the buttons, so noise on the wire can't change the
+  cut. Resume, reset and the overrides are sent twice, because the DLC32 ignores a single one as
+  noise during such a job, and a pause or stop is repeated until the machine reacts. If the Pi is
+  silent for 3 seconds the DLC32 pauses the job. `[stream] sd_card = no` turns this off.
 - `cncui/estop.py`: the emergency stop page.
 - `cncui/bridge.py`: the network bridge (TCP server for a PC sender).
 - `cncui/status.py`: read-only JSON status for the remote monitor,

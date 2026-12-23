@@ -222,7 +222,12 @@ void clientCheckTask(void* pvParameters) {
 #if defined(ENABLE_SD_CARD)
                 bool accept = get_sd_state(false) < SDState::Busy;
 #    ifdef SCREEN_CARD_JOB
-                accept = accept || (client == CLIENT_SCREEN && card_job.busy());  // screen_check deals with them
+                if (client == CLIENT_SCREEN && card_job.busy()) {
+                    if (card_job.state() == CardJob::Running) {
+                        continue;  // nothing but real-time commands: the rest is noise, and must not fill the buffer
+                    }
+                    accept = true;
+                }
 #    endif
                 if (accept) {
 #endif  //ENABLE_SD_CARD

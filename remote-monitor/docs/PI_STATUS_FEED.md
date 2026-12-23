@@ -52,8 +52,8 @@ Every field is always present; use `null` when unknown or not applicable.
   // The job, or null when no job has been started since boot / it was dismissed
   "job": {
     "source": "pi",                 // "pi" = streamed by the Pi, "pc" = PC sender via the bridge,
-                                    // "dlc32-sd" = DLC32 SD card job
-    "state": "running",             // "running" | "paused" | "stopping" | "done" | "aborted"
+                                    // "dlc32-sd" = from the DLC32's SD card
+    "state": "running",             // "sending" (copy to the card, pct is the copy) | "running" | "paused" | "stopping" | "done" | "aborted"
     "file": "demo-engrave.nc",      // file name (no folders); "" for a PC sender
     "line": 20,                     // line number the machine is executing (1-based), or null
     "lines": 48,                    // total lines in the file, or null

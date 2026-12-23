@@ -36,15 +36,15 @@ def status(app):
         ln = j.exec_line
         running = j.active
         job = {
-            "source": "pi",
-            "state": "paused" if (j.state == PiJob.RUNNING and hold) else j.state,
+            "source": "dlc32-sd" if j.card else "pi",
+            "state": "sending" if (j.copying and running) else "paused" if (j.state == PiJob.RUNNING and hold) else j.state,
             "file": j.job.name,
-            "line": j.job.src_line[ln] if (running and ln < n) else None,
+            "line": j.job.src_line[ln] if (running and ln < n and not j.copying) else None,
             "lines": (j.job.src_line[-1] if j.job.src_line else n) or None,
-            "text": j.job.lines[ln] if (running and ln < n) else "",
+            "text": j.job.lines[ln] if (running and ln < n and not j.copying) else "",
             "pct": _r(j.progress * 100, 1),
             "elapsed": _r(j.elapsed, 1),
-            "remaining": _r(j.remaining, 1) if running else (0.0 if j.state == PiJob.DONE else None),
+            "remaining": None if j.copying else _r(j.remaining, 1) if running else (0.0 if j.state == PiJob.DONE else None),
             "errors": j.errors,
             "error": j.error_msg,
             "peer": None,

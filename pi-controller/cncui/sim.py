@@ -85,6 +85,7 @@ class SimGrbl:
         self.link = None  # Receiver: like DLC32 1.1.5, which checks job lines for damage
         self.card = None      # with link: True = an SD card is fitted (DLC32 1.2.0), False = not, None = 1.1.5
         self.card_job = None  # dict(lines, n, state, err)
+        self.card_delay = 0.0  # seconds to store a line
         self.card_bad = None  # error the card gives at the end of a copy, for tests
         self.es = None  # E-stop: None, "1" button in, "0" released but not reset
         self.surface_mz = -38.0  # probe plate top, machine Z
@@ -341,6 +342,7 @@ class SimGrbl:
             else:
                 self.card_job = {"lines": [], "n": 0, "state": "S", "err": 0}
         elif action == "store":
+            time.sleep(self.card_delay)
             self.card_job["lines"].append(line)
         elif self.card_bad:
             err = self.link.error = self.card_bad

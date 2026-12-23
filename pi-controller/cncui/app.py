@@ -23,7 +23,7 @@ DEFAULTS = {
             "y_follows_bed": "yes"},
     "probe": {"thickness": "0.0", "feed": "80", "distance": "50", "retract": "5"},
     "files": {"dir": "~/gcode", "usb": "/media"},
-    "stream": {"rx_buffer": "127", "status_ms": "200"},
+    "stream": {"rx_buffer": "127", "status_ms": "200", "sd_card": "auto"},
     "encoder": {"enabled": "no", "pin_a": "17", "pin_b": "27", "pin_button": "22"},
     "bridge": {"enabled": "yes", "port": "23"},
     "camera": {"enabled": "auto", "device": "auto", "size": "640x480", "fps": "15", "rotate": "0",
@@ -129,6 +129,7 @@ class App:
         self.exit_action = None     # "restart", "shutdown" after the loop ends
         self.grbl = G.Grbl(link or make_link(cfg), rx_buffer=cfg.getint("stream", "rx_buffer"),
                            status_ms=cfg.getint("stream", "status_ms"))
+        self.grbl.use_card = cfg.get("stream", "sd_card").lower() != "no"
         self.encoder = None
         self.bridge = None
         self.camera = self.camera_server = None

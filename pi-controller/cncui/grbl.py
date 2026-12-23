@@ -927,7 +927,8 @@ class Grbl:
         if s.startswith("Grbl ") or s.startswith("[VER:"):
             if s.startswith("Grbl "):
                 # controller (re)started: drop anything waiting for an answer
-                self.version = s.split("[")[0].strip()
+                if not self.version:  # the banner says less than $I, which is asked again below
+                    self.version = s.split("[")[0].strip()
                 with self._lock:
                     self._cmdq.clear()
                     self._remoteq.clear()
