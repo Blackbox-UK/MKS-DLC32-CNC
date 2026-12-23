@@ -300,6 +300,60 @@ class ProbeSoftLimitTest(unittest.TestCase):
         self.assertTrue(self.g.msg_err)
 
 
+class YJogButtonsTest(unittest.TestCase):
+    """The Y arrows follow the bed: down brings it towards the operator, which is Y+."""
+
+    def start(self, follows_bed=None):
+        from cncui.app import App, load_config
+
+        self.sim = SimGrbl(speed=20.0, start_in_alarm=False)
+        cfg = load_config(None)
+        if follows_bed:
+            cfg.set("jog", "y_follows_bed", follows_bed)
+        self.app = App(cfg, link=SimLink(self.sim), headless=True)
+        self.g = self.app.grbl
+        self.addCleanup(self.g.shutdown)
+        self.g.start()
+        self.assertTrue(wait(lambda: self.g.connected and self.g.settings.get("132") and self.g.queue_idle()))
+        self.sim.mpos[:] = [-100.0, -100.0, -20.0]
+        self.assertTrue(wait(lambda: abs(self.g.mpos[1] + 100) < 0.01))
+        self.app.show_name("jog")
+
+    def press(self, key, hold=False):
+        """Press an arrow, return the jog line the controller got."""
+        self.assertTrue(wait(lambda: self.g.state == G.ST_IDLE and self.g.queue_idle()))
+        self.app.draw()
+        n = len(self.sim.received)
+        jogs = lambda: [c for c in self.sim.received[n:] if c.startswith("$J=")]  # noqa: E731
+        b = next(b for b in self.app.ui.buttons if b.key == key)
+        self.app.ui.touch_down(*b.rect.center)
+        if hold:
+            self.assertTrue(wait(jogs))
+        self.app.ui.touch_up(*b.rect.center)
+        self.assertTrue(wait(jogs))
+        return jogs()[0]
+
+    def test_step(self):
+        self.start()
+        self.assertIn(" Y1.000 ", self.press("y_down"))
+        self.assertIn(" Y-1.000 ", self.press("y_up"))
+        self.assertIn(" X1.000 ", self.press("xp"))
+        self.assertIn(" Z1.000 ", self.press("zp"))
+
+    def test_hold_uses_the_room_on_that_side(self):
+        self.start()
+        self.app.screen.hold_mode = True
+        self.g.settings.update({"20": "1", "23": "0", "131": "310"})
+        self.assertIn(" Y99.800 ", self.press("y_down", hold=True))
+        self.assertTrue(wait(lambda: self.g.state == G.ST_IDLE))
+        self.assertIn(" Y-", self.press("y_up", hold=True))
+
+    def test_can_be_turned_off(self):
+        self.start("no")
+        self.assertIn(" Y1.000 ", self.press("y_up"))
+        self.assertIn(" Y-1.000 ", self.press("y_down"))
+
+
 class IdleTest(unittest.TestCase):
     """Screen saver after 10 minutes, screen off after 30, and never while something runs."""
 

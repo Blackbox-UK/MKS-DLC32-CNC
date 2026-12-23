@@ -191,7 +191,7 @@ appears on the touchscreen. Work down this list:
 | 4 | Settings read | **Tool** tab shows "max 12000 rpm ($30)" (or your `$30`) |
 | 5 | Unlock / home | if in Alarm: **DRO → Home** (or Unlock). Pill turns green **Idle** |
 | 6 | Jog | **Jog**, step **1 mm**, speed **1000**: tap X→ once. The machine moves 1 mm and the X readout changes by 1.000 |
-| 7 | Hold to jog | select **Hold**, press and hold Y↑ for a second, let go: moves while held, stops on release |
+| 7 | Hold to jog | select **Hold**, press and hold Y↓ for a second, let go: the bed comes towards you while held, stops on release |
 | 8 | Zero | Jog tab **Ø XY** and **Ø Z**: the readouts go to 0.000 |
 | 9 | Spindle | with the tool clear of everything: **Tool → 25%**, spindle runs; **Off** stops it |
 | 10 | Probe (optional) | plate under the bit, clip on: **Jog → Probe**, confirm: moves down, stops on contact, Z set, lifts 5 mm. Set your plate thickness first in **Setup → Probe → Plate** |
