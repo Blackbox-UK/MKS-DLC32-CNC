@@ -94,8 +94,12 @@ class DroScreen(Screen):
                 ui.add("job_clear", (r.right - 150, r.y + 84, 132, 72), "OK", "check", on_click=g.dismiss_job,
                        size=26)
             else:
-                gfx.text(c, f"Elapsed {fmt_duration(elapsed)}   Left ~{fmt_duration(left)}", 24, gfx.DIM, x,
-                         r.y + 86, w=w)
+                info = f"Elapsed {fmt_duration(elapsed)}   Left ~{fmt_duration(left)}"
+                if j is not None and j.resent:
+                    info += f"   Resent {j.resent}"
+                if j is not None and j.state == PiJob.PAUSED:
+                    info = "A line was rejected. Press Stop."
+                gfx.text(c, info, 24, gfx.DIM, x, r.y + 86, w=w)
                 col = gfx.lighten(gfx.RED, 60) if (j is not None and j.state == PiJob.PAUSED) else gfx.YELLOW
                 text = j.error_msg if (j is not None and j.state == PiJob.PAUSED) else line
                 gfx.text(c, text, 22, col, x, r.y + 124, w=w)
@@ -148,6 +152,7 @@ class DroScreen(Screen):
             hold = g.state in (G.ST_HOLD, G.ST_DOOR) or (pi and j.state == PiJob.PAUSED)
             if hold:
                 ui.add("resume", (bx, ys[0], bw, bh), "Resume", "play", gfx.GREEN, size=28,
+                       enabled=not (pi and j.state == PiJob.PAUSED),
                        on_click=g.resume_job if pi else lambda: g.realtime(G.RT_RESUME))
             else:
                 ui.add("pause", (bx, ys[0], bw, bh), "Pause", "pause", gfx.ORANGE, size=28,
