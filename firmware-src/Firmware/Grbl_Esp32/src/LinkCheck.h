@@ -125,7 +125,9 @@ private:
 // One that arrives there waits a moment: if the line goes on, it was noise.
 class NoiseFilter {
 public:
-    static const uint32_t WAIT_MS = 10;
+    // The UART driver hands bytes over in blocks of up to 120, 10.4 ms apart at 115200 baud, so
+    // the rest of a line can arrive that much later.
+    static const uint32_t WAIT_MS = 25;
 
     // A character of a line, or its end.
     void text(uint8_t c) {
