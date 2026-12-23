@@ -36,6 +36,9 @@ if [ "$WHAT" = sim ] || [ "$WHAT" = all ]; then
     # The PC console loses every byte from 0x80 up (jog stop, overrides); the ESP32 one does not
     sed -i 's/return ret == 1 ? c : -1;/return ret == 1 ? (unsigned char)c : -1;/' work/sim/FluidNC/posix/Console.cpp
     grep -q '(unsigned char)c : -1' work/sim/FluidNC/posix/Console.cpp
+    # Newer Linux headers name a 10 Mbaud rate B10000000, which Arduino uses for a binary number
+    sed -i 's/^#include "Serial.h".*/#undef B10000000\n&/' work/sim/FluidNC/posix/Console.cpp
+    grep -q '^#undef B10000000' work/sim/FluidNC/posix/Console.cpp
     (cd work/sim && pio run -s -e linux_x86_64)
     cp work/sim/.pio/build/linux_x86_64/program out/fluidnc-sim
 fi
