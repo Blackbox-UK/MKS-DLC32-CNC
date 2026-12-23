@@ -14,7 +14,9 @@ os.environ["SDL_VIDEODRIVER"] = "dummy"
 
 from cncui import gcode  # noqa: E402
 from cncui import grbl as G  # noqa: E402
+from cncui.app import App, load_config  # noqa: E402
 from cncui.link import SimLink, _LineBuffer  # noqa: E402
+from cncui.screens.jog import auto_feeds  # noqa: E402
 from cncui.sim import SimGrbl, demo_program  # noqa: E402
 
 
@@ -352,6 +354,69 @@ class YJogButtonsTest(unittest.TestCase):
         self.start("no")
         self.assertIn(" Y1.000 ", self.press("y_up"))
         self.assertIn(" Y-1.000 ", self.press("y_down"))
+
+
+class JogSpeedTest(unittest.TestCase):
+    """The speed buttons follow $110-$112 (here X 1500, Y 1000, Z 600)."""
+
+    def start(self, feeds=None):
+        cfg = load_config(None)
+        if feeds:
+            cfg.set("jog", "feeds", feeds)
+        self.sim = SimGrbl(speed=20.0)
+        self.sim.settings.update({"110": "1500.000", "111": "1000.000", "112": "600.000"})
+        self.app = App(cfg, link=SimLink(self.sim), headless=True)
+        self.addCleanup(self.app.grbl.shutdown)
+        self.g = self.app.grbl
+        self.g.start()
+        self.assertTrue(wait(lambda: self.g.connected and "132" in self.g.settings))
+        self.app.show_name("jog")
+        self.jog = self.app.screen
+
+    def speeds(self):
+        out = []
+        for i in range(len(self.jog.feeds)):
+            self.jog.feed_i = i
+            out.append(tuple(int(self.jog.feed_for(a)) for a in range(3)))
+        return out
+
+    def test_every_button_differs_on_every_axis(self):
+        self.start()
+        self.assertEqual(self.speeds(), [(300, 300, 300), (500, 500, 500), (1500, 1000, 600)])
+        self.app.draw()
+
+    def test_old_saved_default_is_auto(self):
+        self.start("300, 1000, 2500")
+        self.assertEqual(self.jog.feeds, [300, 500, None])
+
+    def test_own_list_is_kept_but_capped(self):
+        self.start("200, 1200")
+        self.assertEqual(self.speeds(), [(200, 200, 200), (1200, 1000, 600)])
+
+    def test_follows_a_changed_setting(self):
+        self.start()
+        self.g.send("$111=1500")
+        self.assertTrue(wait(lambda: self.jog.max_rate(1) == 1500))
+        self.assertEqual(self.speeds(), [(300, 300, 300), (750, 750, 600), (1500, 1500, 600)])
+
+    def test_refused_setting_is_ignored(self):
+        self.start()
+        self.g._inflight.append((10, "cmd", "$111=9000"))
+        self.g._reply(3)
+        self.assertEqual(self.jog.max_rate(1), 1000)
+
+    def test_sent_to_the_controller(self):
+        self.start()
+        self.g.send("$X")
+        self.assertTrue(wait(lambda: self.g.can_move))
+        self.jog.feed_i = 2
+        self.jog.jog_step(1, 1)
+        self.assertTrue(wait(lambda: "$J=G91 G21 Y1.000 F1000" in self.sim.received))
+
+    def test_slow_machines_still_get_three_speeds(self):
+        for limit in (50, 120, 400, 500, 600, 650, 700, 1000, 6000):
+            low, mid, _ = auto_feeds(limit)
+            self.assertTrue(0 < low < mid < limit, (limit, low, mid))
 
 
 class IdleTest(unittest.TestCase):

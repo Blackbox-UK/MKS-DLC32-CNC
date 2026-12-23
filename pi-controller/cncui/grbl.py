@@ -818,6 +818,8 @@ class Grbl:
                 if code is not None:
                     r.errors += 1
                     self._log(LOG_ERR, f"PC line {ref!r}: error {code}")
+            if code is None:
+                self._setting_sent(ref)
             self._changed()
             return
         if tag == "job":
@@ -845,10 +847,19 @@ class Grbl:
                 if ref.startswith("$Net/") and code == 3:
                     self.net_unsupported = True
                 self.set_msg(f"Error {code}: {error_text(code)}", True)
+            else:
+                self._setting_sent(ref)
             if re.search(r"G10|G92|G5[4-9]|G43|G49|M[345]|M[789]|\$X|\$H", ref) and "$G" not in self._cmdq:
                 with self._lock:
                     self._cmdq.append("$G")
         self._changed()
+
+    def _setting_sent(self, line):
+        """The controller accepted a $n=value line: keep our copy of the settings in step."""
+        m = re.fullmatch(r"\$(\d+)=(-?\d+\.?\d*)", re.sub(r"\s", "", line))
+        if m:
+            self.settings = {**self.settings, m.group(1): m.group(2)}
+            self.settings_seq += 1
 
     def _parse_status(self, s):
         body = s.strip("<>")

@@ -190,7 +190,7 @@ appears on the touchscreen. Work down this list:
 | 3 | Link | top-right says **UART** with a **green** dot; the state pill shows **Idle** or **Alarm**, and the bar shows `Grbl 1.3a…` |
 | 4 | Settings read | **Tool** tab shows "max 12000 rpm ($30)" (or your `$30`) |
 | 5 | Unlock / home | if in Alarm: **DRO → Home** (or Unlock). Pill turns green **Idle** |
-| 6 | Jog | **Jog**, step **1 mm**, speed **1000**: tap X→ once. The machine moves 1 mm and the X readout changes by 1.000 |
+| 6 | Jog | **Jog**, step **1 mm**, speed **500**: tap X→ once. The machine moves 1 mm and the X readout changes by 1.000 |
 | 7 | Hold to jog | select **Hold**, press and hold Y↓ for a second, let go: the bed comes towards you while held, stops on release |
 | 8 | Zero | Jog tab **Ø XY** and **Ø Z**: the readouts go to 0.000 |
 | 9 | Spindle | with the tool clear of everything: **Tool → 25%**, spindle runs; **Off** stops it |

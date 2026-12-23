@@ -33,7 +33,11 @@ fps = 20
 
 [jog]
 steps = 0.1, 1, 10, 50
-feeds = 300, 1000, 2500
+# auto = two speeds that suit the machine, plus Max: each axis at its own top speed ($110 X, $111 Y, $112 Z).
+# Or a list in mm/min, such as 300, 1000, 1500. The old default, 300, 1000, 2500, counts as auto.
+# A jog never asks for more than the axis's own limit.
+feeds = auto
+# Z never jogs faster than this, even if $112 is higher
 z_feed_max = 600
 # yes = the Y arrows show which way the bed moves: down brings it towards you (Y+), up sends it back (Y-).
 # no = up is Y+, down is Y-. Only the two buttons change, never the Y axis itself.
