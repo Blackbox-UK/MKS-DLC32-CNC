@@ -120,8 +120,8 @@ python3 tools/screenshots.py            # regenerate docs/screens
 
 - `cncui/grbl.py`: Grbl protocol in its own thread. Status every 200 ms, UI commands one
   at a time (wait for `ok`), jobs from the Pi streamed with character counting (up to 127
-  bytes waiting in the DLC32, whose screen port buffers 256). An error pauses the job with feed
-  hold, an alarm or controller reset ends it. Stop = feed hold, then soft reset once stopped
+  bytes waiting in the DLC32, whose screen port buffers 256). An error stops the job with
+  feed hold and it can't be resumed, because the controller skipped that line; an alarm or controller reset ends it. Stop = feed hold, then soft reset once stopped
   (as on the TFT43). The line being cut is found by matching the reported position to the
   toolpath.
 - `cncui/estop.py`: the emergency stop page.

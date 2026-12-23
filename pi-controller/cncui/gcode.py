@@ -7,6 +7,8 @@ import math
 import os
 import re
 
+from .check import LineChecker
+
 _WORD = re.compile(r"([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))")
 _PAREN = re.compile(r"\([^)]*\)")
 
@@ -45,6 +47,7 @@ class Job:
         self.bounds = None  # (xmin, ymin, zmin, xmax, ymax, zmax) of cutting moves (all moves if none)
         self.est_seconds = 0.0
         self.error = ""
+        self.reject = None  # (index in lines, Grbl error code) of the first line the controller would refuse
 
     @property
     def total(self):
@@ -67,12 +70,17 @@ def load(path, rapid_rate=1500.0, max_lines=2_000_000):
         job.error = str(e)
         return job
     interp = Interpreter(rapid_rate)
+    checker = LineChecker()
     for n, raw in enumerate(raw_lines, 1):
         s = clean_line(raw)
         if not s:
             continue
         job.lines.append(s)
         job.src_line.append(n)
+        if job.reject is None:
+            code = checker.check(s)
+            if code is not None:
+                job.reject = (len(job.lines) - 1, code)
         interp.execute(s, job.segs)
         job.seg_end.append(len(job.segs))
         job.t_end.append(interp.seconds)

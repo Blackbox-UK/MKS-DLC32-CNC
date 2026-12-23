@@ -15,6 +15,7 @@ os.environ["SDL_VIDEODRIVER"] = "dummy"
 from cncui import gcode  # noqa: E402
 from cncui import grbl as G  # noqa: E402
 from cncui.app import App, load_config  # noqa: E402
+from cncui.check import LineChecker  # noqa: E402
 from cncui.link import SimLink, _LineBuffer  # noqa: E402
 from cncui.screens.jog import auto_feeds  # noqa: E402
 from cncui.sim import SimGrbl, demo_program  # noqa: E402
@@ -27,6 +28,14 @@ def wait(cond, timeout=10.0):
             return True
         time.sleep(0.01)
     return False
+
+
+def make_job(lines):
+    with tempfile.NamedTemporaryFile("w", suffix=".nc", delete=False) as f:
+        f.write("\n".join(lines))
+    job = gcode.load(f.name)
+    os.unlink(f.name)
+    return job
 
 
 class GrblTest(unittest.TestCase):
@@ -131,6 +140,33 @@ class GrblTest(unittest.TestCase):
         g.handle_line("error:22")
         self.assertEqual(g.job.state, G.PiJob.PAUSED)
         self.assertIn("error 22", g.job.error_msg)
+        self.assertIn("line 2: G1 X2", [t for _, t in g.log])
+        g.resume_job()  # the controller skipped that line: going on would cut in the wrong place
+        time.sleep(0.2)
+        self.assertEqual(g.job.state, G.PiJob.PAUSED)
+        self.assertNotIn("[resume]", [t for _, t in g.log])
+        g.stop_job()
+        self.assertTrue(wait(lambda: g.job.state == G.PiJob.ABORTED, 8))
+
+    def test_line_damaged_on_the_wire_stops_the_job(self):
+        self.unlock()
+        g = self.g
+        lines = ["G21 G90 G17", "G0 X0 Y0", "F600"] + ["G2 X2 Y0 I1 J0", "G2 X0 Y0 I-1 J0"] * 30
+        job = make_job(lines)
+        self.assertIsNone(job.reject)
+        # one flipped bit: G2 arrives as W2
+        self.sim.noise = lambda data: data.replace(b"G2", b"W2") if g.job.sent == 20 else data
+        self.assertTrue(g.start_job(job))
+        self.assertTrue(wait(lambda: g.job.state == G.PiJob.PAUSED, 20))
+        self.assertIn("error 20", g.job.error_msg)
+        self.assertLess(g.job.sent, job.total)
+
+    def test_bad_file_is_not_started(self):
+        self.unlock()
+        job = make_job(["G21 G90", "G0 X0 Y0", "G2 X5 Y0 I1 J0 F100"])
+        self.assertEqual(job.reject, (2, 33))
+        self.assertFalse(self.g.start_job(job))
+        self.assertIn("Line 3: error 33", self.g.msg)
 
     def test_alarm_clears_queue(self):
         g = self.g
@@ -175,6 +211,29 @@ class GrblTest(unittest.TestCase):
         g.send("$Net/Pass=hunter2")
         self.assertTrue(wait(lambda: g.queue_idle()))
         self.assertFalse(any("hunter2" in t for _, t in g.log))
+
+
+class LineCheckTest(unittest.TestCase):
+    def codes(self, *lines):
+        c = LineChecker()
+        return [c.check(x) for x in lines]
+
+    def test_good_lines(self):
+        for prog in (demo_program(), [
+                "G91.1", "G54", "G04 P3", "M03 S8000", "T1 M6", "N10 G0 X0 Y0", "G2 X1 Y1 R1", "G3 Y0 I0 J-.5 Z-1",
+                "G18", "G2 X2 Z-1 I.5 K0", "G17", "G53 G0 Z-2", "G28 G91 Z0", "G90", "G2 X9 Y9 I1 J0",
+                "G43.1 Z1", "$H", "G38.2 Z-5 F50", "G10 L20 P0 X0"]):
+            self.assertEqual(set(self.codes(*[x for x in map(gcode.clean_line, prog) if x])), {None}, prog)
+
+    def test_errors(self):
+        self.assertEqual(self.codes("3 X1", "GX1", "G5 X1", "G0 G1 X1", "G1 X1 X2", "F-1", "G1 X1 I2 J0", "H1"),
+                         [1, 2, 20, 21, 25, 4, 36, 20])
+        self.assertEqual(self.codes("G0 X0 Y0", "G2 X9 Y0 R1", "G2 X0 Y0 R1", "G2 X1 Y0", "G2 Z1 I1"),
+                         [None, 34, 33, 35, 32])
+
+    def test_one_bad_arc_spoils_the_ones_after_it(self):
+        self.assertEqual(self.codes("G0 X0 Y0", "G2 X2 Y0 I1 J0", "G2 X4Y0II1", "G2 X6 Y0 I1 J0", "G2 X8 Y0 I1 J0",
+                                    "G0 X0 Y0", "G2 X2 Y0 I1 J0"), [None, None, 2, 33, 33, None, None])
 
 
 class GcodeTest(unittest.TestCase):

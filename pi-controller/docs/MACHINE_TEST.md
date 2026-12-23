@@ -40,6 +40,18 @@ the console while the test runs). Each stage is offered first: **Enter** runs it
 python3 ~/cnc/pi-controller/tools/machine_test.py --only jog,spindle
 ```
 
+Jobs that stop with errors 1, 2, 20, 33 or 36 although the file is fine: the wire test. It sends
+G-code in the DLC32's check mode, so the axes don't move, first with the spindle off and then with it
+running, and counts the lines that arrive damaged. About 2.5 minutes. It only runs when named:
+
+```sh
+python3 ~/cnc/pi-controller/tools/machine_test.py --only wire
+```
+
+Damage only with the spindle on means its interference gets into the wire. A clean result doesn't
+rule out interference while cutting: the motors stand still in this test. `--wire-rpm` sets the
+spindle speed (8000), `--wire-seconds` the length of each part (60).
+
 A plain Grbl prompt, for poking around by hand (`hold`, `resume`, `reset`, `?`, `quit`):
 
 ```sh

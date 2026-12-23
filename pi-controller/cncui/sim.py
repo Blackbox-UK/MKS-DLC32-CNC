@@ -10,6 +10,7 @@ import re
 import threading
 import time
 
+from .check import LineChecker
 from .gcode import Interpreter, clean_line
 
 BANNER = "Grbl 1.3a ['$' for help]"
@@ -79,6 +80,7 @@ class SimGrbl:
         self.net = {"mode": "STA", "state": "connected", "signal": 72, "ip": "192.168.1.57", "ssid": "HomeNet"}
         self.ssid = "HomeNet"
         self.off = False
+        self.noise = None  # function(bytes) -> bytes: damage on the wire to the controller, for tests
         self.es = None  # E-stop: None, "1" button in, "0" released but not reset
         self.surface_mz = -38.0  # probe plate top, machine Z
         self._reset_machine(cold=True)
@@ -97,6 +99,7 @@ class SimGrbl:
         self.pending = collections.deque()  # complete lines waiting to be processed
         self.interp = Interpreter()
         self.interp.pos = self._wpos()
+        self.checker = LineChecker()  # rejects bad lines like the firmware
         self.feed_mode_rate = 0.0
         self.ov = [100, 100, 100]
         self.spindle_rpm = 0
@@ -157,6 +160,8 @@ class SimGrbl:
         with self.lock:
             if self.off:
                 return
+            if self.noise:
+                data = self.noise(data)
             for b in data:
                 if b == 0x3F:  # ?
                     self._status()
@@ -307,6 +312,20 @@ class SimGrbl:
         if self.state == "Alarm":
             self._err(9)
             return
+        code = self.checker.check(u)
+        if code is not None:
+            self._err(code)
+            return
+        fm = re.search(r"F([\d.]+)", u)
+        if fm:
+            self.feed_mode_rate = float(fm.group(1))
+        elif not self.feed_mode_rate and self.checker.motion in (1, 2, 3) and re.search(r"[XYZ]", u) \
+                and not re.match(r"G10|G92|G28", u):
+            self._err(22)  # no feed rate since the last reset
+            return
+        if self.state == "Check":
+            self._ok()
+            return
         if "G38.2" in u:
             m = re.search(r"Z([-+]?[\d.]+)", u)
             dist = float(m.group(1)) if m else -10.0
@@ -386,6 +405,17 @@ class SimGrbl:
             self._ok()
         elif u == "$#":
             self.out.append("[G54:{:.3f},{:.3f},{:.3f}]".format(*self.wco))
+            self._ok()
+        elif u == "$C":
+            if self.state == "Check":
+                self._reset_machine()
+                self.out.append("[MSG:Disabled]")
+            elif self.state == "Idle":
+                self.state = "Check"
+                self.out.append("[MSG:Enabled]")
+            else:
+                self._err(8)
+                return
             self._ok()
         elif u == "$X":
             if self.state == "Alarm":

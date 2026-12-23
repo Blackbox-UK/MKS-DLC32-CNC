@@ -452,6 +452,10 @@ class Grbl:
         if not job.total:
             self.set_msg("Nothing to run in this file", True)
             return False
+        if job.reject is not None:
+            i, code = job.reject
+            self.set_msg(f"Not started. Line {job.src_line[i]}: error {code}: {error_text(code)}", True)
+            return False
         if self.remote_busy:
             self.set_msg("The PC is sending to the controller", True)
             return False
@@ -463,11 +467,12 @@ class Grbl:
         return True
 
     def resume_job(self):
-        """Carry on after a job paused itself on an error."""
+        """Carry on after a feed hold. Not after a rejected line: the controller skipped it, so
+        every move after it would start from the wrong place."""
         j = self.job
         if j and j.state == PiJob.PAUSED:
-            j.state = PiJob.RUNNING
-            j.error_msg = ""
+            self.set_msg("The controller rejected a line: stop the job", True)
+            return
         self.realtime(RT_RESUME)
         self._changed()
 
@@ -829,8 +834,10 @@ class Grbl:
                 if code is not None:
                     j.errors += 1
                     src = j.job.src_line[ref] if ref < len(j.job.src_line) else ref + 1
-                    j.error_msg = f"Line {src}: error {code}: {error_text(code)}"
-                    self.set_msg(j.error_msg, True)
+                    if j.state != PiJob.PAUSED:  # the first one is the cause, the rest follow from it
+                        j.error_msg = f"Line {src}: error {code}: {error_text(code)}"
+                        self.set_msg(j.error_msg, True)
+                    self._log(LOG_ERR, f"line {src}: {j.job.lines[ref] if ref < j.job.total else ''}")
                     if j.state == PiJob.RUNNING:
                         j.state = PiJob.PAUSED
                         self._write(RT_HOLD)

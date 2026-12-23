@@ -5,6 +5,7 @@ import threading
 import pygame
 
 from .. import gcode, gfx
+from ..grbl import error_text
 from ..ui import GAP, M, TOP, W
 from . import Screen
 
@@ -253,8 +254,12 @@ class FilesScreen(Screen):
                 lines.append(f"About {gcode.fmt_duration(job.est_seconds)}")
                 if job.error:
                     lines.append(job.error)
+                if job.reject:
+                    i, code = job.reject
+                    lines[2:] = [f"Can't run: line {job.src_line[i]}, error {code}", error_text(code)]
                 for i, t in enumerate(lines):
-                    gfx.text(c, t, 26 if i == 0 else 22, gfx.TEXT if i == 0 else gfx.DIM, x, info.y + 14 + i * 38, w=w)
+                    col = gfx.lighten(gfx.RED, 60) if job.reject and i >= len(lines) - 2 else gfx.DIM
+                    gfx.text(c, t, 26 if i == 0 else 22, gfx.TEXT if i == 0 else col, x, info.y + 14 + i * 38, w=w)
         elif self.source == "sd" and self.sel:
             app.preview.draw(c, prev, None, None, None, "No preview")
             size = next((s for n, s in g.sd_files if n == self.sel), 0)
@@ -266,7 +271,7 @@ class FilesScreen(Screen):
             app.preview.draw(c, prev, None, None, None, "Select a file")
             gfx.text(c, "Tap a file to see it.", 22, gfx.DIM, x, info.y + 14, w=w)
 
-        ok = g.can_move and ((self.source == "pi" and job is not None and job.total > 0) or
+        ok = g.can_move and ((self.source == "pi" and job is not None and job.total > 0 and not job.reject) or
                              (self.source == "sd" and bool(self.sel)))
         label = "Run"
         ui.add("run", (M, 1156 - RUN_H, W - 2 * M, RUN_H), label, "play", gfx.GREEN, enabled=ok, size=32,
