@@ -105,9 +105,9 @@ class CameraScreen(Screen):
             alarm = g.connected and g.state == G.ST_ALARM
             ok = g.connected and g.state in (G.ST_IDLE, G.ST_ALARM)
             ui.add("c_home", (xs[0], BTN_Y, bw, h), "Home", "home", enabled=ok, size=24, stack=True,
-                   on_click=lambda: g.send("$H"))
+                   on_click=lambda: g.home())
             ui.add("c_unlock", (xs[1], BTN_Y, bw, h), "Unlock", "unlock", gfx.ORANGE if alarm else gfx.BUTTON,
-                   enabled=alarm, size=24, stack=True, on_click=lambda: g.send("$X"))
+                   enabled=alarm, size=24, stack=True, on_click=g.unlock)
             ui.add("c_jog", (xs[2], BTN_Y, bw, h), "Jog", "move", size=24, stack=True,
                    on_click=lambda: self.app.show_name("jog"))
             ui.add("c_goto0", (xs[3], BTN_Y, bw, h), "Go to 0", "target", enabled=g.can_move, size=24, stack=True,

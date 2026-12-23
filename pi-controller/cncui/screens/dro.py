@@ -168,9 +168,9 @@ class DroScreen(Screen):
         alarm = g.connected and g.state == G.ST_ALARM
         ok = g.connected and g.state in (G.ST_IDLE, G.ST_ALARM)
         ui.add("home", (bx, ys[0], bw, bh), "Home", "home", gfx.BUTTON, enabled=ok, size=28,
-               on_click=lambda: g.send("$H"))
+               on_click=lambda: g.home())
         ui.add("unlock", (bx, ys[1], bw, bh), "Unlock", "unlock", gfx.ORANGE if alarm else gfx.BUTTON,
-               enabled=alarm, size=28, on_click=lambda: g.send("$X"))
+               enabled=alarm, size=28, on_click=g.unlock)
         ui.add("zero_all", (bx, ys[2], bw, bh), "Zero XYZ", "zero", enabled=g.can_move, size=26,
                on_click=lambda: self.app.confirm("Zero all axes?", "Sets the work origin X0 Y0 Z0 where the tool "
                                                  "is now.", "Zero", gfx.GREEN,

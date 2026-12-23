@@ -92,7 +92,7 @@ class Bridge:
         g = self.grbl
         # senders look for the start-up banner after connecting
         if g.connected:
-            self.send_line(f"{g.version or 'Grbl 1.1'} ['$' for help]")
+            self.send_line(g.banner or f"{g.version or 'Grbl 1.1'} ['$' for help]")
         buf = bytearray()
         iac = 0
         conn.settimeout(1.0)

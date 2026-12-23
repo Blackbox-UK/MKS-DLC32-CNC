@@ -17,6 +17,9 @@ screen are tested against a built-in simulated controller (`tests/`, `tools/scre
 |---|---|---|---|
 | ![](docs/screens/02-dro-idle.png) | ![](docs/screens/07-dro-job.png) | ![](docs/screens/03-jog.png) | ![](docs/screens/05-files.png) |
 
+From version 0.6.0 it works with either firmware on the DLC32, and finds out by itself which one it is: our
+Grbl_Esp32 build (`../firmware-src`) or FluidNC (`../fluidnc`).
+
 ## Screens
 
 | Tab | What it does |

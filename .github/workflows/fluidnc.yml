@@ -1,0 +1,46 @@
+name: FluidNC build
+
+on:
+  push:
+    paths:
+      - "fluidnc/**"
+      - "pi-controller/**"
+      - ".github/workflows/fluidnc.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The real FluidNC, built for a PC as a simulated 3018, and the Pi software talking to it
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install platformio pygame pyserial
+      - name: Build the simulator
+        run: ./fluidnc/build.sh sim
+      - name: Test FluidNC with our config and patches
+        working-directory: fluidnc
+        run: python -m unittest discover -s tests
+      - name: Test the Pi controller, against FluidNC and the older firmware
+        working-directory: pi-controller
+        run: python -m unittest discover -s tests
+
+  board:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install platformio esptool
+      - name: Build for the DLC32
+        run: ./fluidnc/build.sh board
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fluidnc-dlc32-${{ github.sha }}
+          path: fluidnc/out/

@@ -26,7 +26,7 @@ def status(app):
     alarm = None
     if g.connected and g.state == G.ST_ALARM:
         code = g.alarm_code
-        alarm = {"code": code, "text": G.alarm_text(code) if code else "Unlock or home"}
+        alarm = {"code": code, "text": g.alarm_text(code) if code else "Unlock or home"}
     hold = g.state in (G.ST_HOLD, G.ST_DOOR)
     job = None
     j = g.job

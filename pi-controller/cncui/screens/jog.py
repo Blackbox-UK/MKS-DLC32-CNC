@@ -165,7 +165,7 @@ class JogScreen(Screen):
                on_click=self.ask_probe)
         alarm = g.connected and g.state == G.ST_ALARM
         ui.add("unlock", (X0 + 2 * S, y0 + 2 * S, P, P), "Unlock", "unlock", gfx.ORANGE if alarm else gfx.BUTTON,
-               enabled=alarm, size=28, stack=True, on_click=lambda: g.send("$X"))
+               enabled=alarm, size=28, stack=True, on_click=g.unlock)
         self.arrow(ui, "zp", (ZX, y0, P, P), "up", 2, 1, mv)
         ui.add("zero_z", (ZX, y0 + S, P, P), "Z", "zero", enabled=mv, size=28, stack=True,
                on_click=lambda: g.send("G10 L20 P0 Z0"))
@@ -193,9 +193,9 @@ class JogScreen(Screen):
         y += ROW_H + GAP
         ok = g.connected and g.state in (G.ST_IDLE, G.ST_ALARM)
         bw = (W - 2 * M - 3 * GAP) // 4
-        for i, (lab, cmd) in enumerate((("All", "$H"), ("X", "$HX"), ("Y", "$HY"), ("Z", "$HZ"))):
+        for i, (lab, axis) in enumerate((("All", ""), ("X", "X"), ("Y", "Y"), ("Z", "Z"))):
             ui.add(f"home{i}", (M + i * (bw + GAP), y, bw, ROW_H), lab, "home", enabled=ok, size=26,
-                   on_click=lambda cmd=cmd: g.send(cmd))
+                   on_click=lambda axis=axis: g.home(axis))
         y += ROW_H + GAP
         info = pygame.Rect(M, y, W - 2 * M, 1156 - y)
         gfx.inset(c, info, gfx.PANEL)

@@ -6,6 +6,7 @@ pull request.
 | Part | Version number is in | Release tag | Where the machine shows it |
 |---|---|---|---|
 | DLC32 firmware | `DLC32_RELEASE` in `firmware-src/Firmware/Grbl_Esp32/src/Grbl.h` | `dlc32-vX.Y.Z` | `$I`, and Controller on the Pi's Setup page |
+| FluidNC for the DLC32 (in development, replaces the DLC32 firmware) | `fluidnc/FLUIDNC_VERSION` | `fluidnc-vX.Y.Z-N` | `$I`, and Controller on the Pi's Setup page |
 | Pi controller | `pi-controller/cncui/__init__.py` | `pi-vX.Y.Z` | Screen on the Setup page |
 | Remote monitor | `remote-monitor/rmon/__init__.py` | `rmon-vX.Y.Z` | `python3 -m rmon --version` |
 | TFT43 firmware | `FW_VERSION` in `tft43-firmware/Makefile` | `tft43-vX.Y.Z` | Start-up screen |
@@ -28,10 +29,20 @@ pull request.
 The first E-stop file handed out (`dlc32_estop_app_0x10000.bin`, commit `6d8cb72`) is 1.1.0 without the number:
 it also reports only `2022042101`.
 
+## FluidNC for the DLC32
+
+FluidNC's own version, then our build number, which goes up with every change to `fluidnc/patches` or
+`fluidnc/config`.
+
+| Version | Commit | What changed |
+|---|---|---|
+| v4.1.1-dlc32-1 | not on the machine yet | First build: FluidNC 4.1.1, the 3018's settings, the latching E-stop |
+
 ## Pi controller
 
 | Version | Commit | What changed |
 |---|---|---|
+| 0.6.0 | not on the machine yet | Works with FluidNC as well as the DLC32 firmware above, and finds out by itself which one it is |
 | 0.5.1 | not tagged yet | Jog speed buttons follow the controller's limits (`$110`-`$112`), so each one is a different speed on X and Y |
 | 0.5.0 | not tagged yet | Y jog arrows follow the bed: down brings it towards the operator (Y+), up sends it back (Y-) |
 | 0.4.1 | not tagged yet | Probe search is shortened to the Z travel left, so it no longer trips the soft limit alarm |

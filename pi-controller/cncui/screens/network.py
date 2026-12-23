@@ -1,7 +1,7 @@
 """Network: the DLC32's own WiFi (status, scan, join, hotspot, off), as on the TFT43.
 
-Uses the $Net/... commands of our DLC32 build; older firmware falls back to the [ESP...]
-commands and a controller restart."""
+Uses the $Net/... commands of our DLC32 build. FluidNC and older firmware have others, and
+restart the controller to use a new network (see net_join in grbl.py)."""
 import time
 
 import pygame
@@ -11,6 +11,7 @@ from ..ui import GAP, M, TOP, W
 from . import Screen
 
 ROW = 84
+RESTARTS = "The controller restarts to do this. It loses its position: home the machine afterwards."
 BH = 88
 
 
@@ -47,14 +48,14 @@ class NetworkScreen(Screen):
     def on_show(self):
         g = self.grbl
         if g.connected and not g.job_active:
-            g.send("$Net/Status", quiet=True)
+            g.net_status()
             self.polled = time.monotonic()
             if not g.aps:
                 self.scan()
 
     def scan(self):
         g = self.grbl
-        if g.send("$Net/Scan", quiet=True):
+        if g.net_scan():
             self.scan_at = time.monotonic()
             self.scan_tries = 0
 
@@ -67,11 +68,11 @@ class NetworkScreen(Screen):
         if g.scan_busy and now - self.scan_at > 2.0 and self.scan_tries < 6 and g.queue_idle():
             self.scan_tries += 1
             self.scan_at = now
-            g.send("$Net/Scan", quiet=True)
+            g.net_scan()
         period = 2.0 if self.busy() else 10.0
         if now - self.polled > period and g.queue_idle() and not g.net_unsupported:
             self.polled = now
-            g.send("$Net/Status", quiet=True)
+            g.net_status()
         if self.waiting and g.net_seq != self.wait_seq and g.net and g.net["state"] != "connecting":
             self.fresh += 1
             self.wait_seq = g.net_seq
@@ -86,22 +87,23 @@ class NetworkScreen(Screen):
     def join(self, ssid, password):
         g = self.grbl
         self.ssid = ssid
-        if g.net_unsupported:
-            # controller without $Net/...: save and restart it
-            g.send(f"[ESP100]{ssid}")
-            g.send(f"[ESP101]{password}")
-            g.send("[ESP110]STA")
-            g.send("[ESP444]RESTART")
+        if g.net_join(ssid, password) == "restart":
             g.set_msg("Saved; the controller restarts to join")
-            return
-        g.send(f"$Net/SSID={ssid}")
-        g.send(f"$Net/Pass={password}")
-        g.send("$Net/Reconnect=STA")
-        self._wait(True)
+            self.restarted()
+        else:
+            self._wait(True)
 
     def set_mode(self, mode):
-        self.grbl.send(f"$Net/Reconnect={mode}")
-        self._wait(False)
+        if self.grbl.net_mode(mode) == "restart":
+            self.grbl.set_msg("Saved; the controller restarts")
+            self.restarted()
+        else:
+            self._wait(False)
+
+    def restarted(self):
+        """The old status says nothing about the new network."""
+        self.grbl.net = None
+        self.polled = time.monotonic()
 
     def _wait(self, sta):
         self.waiting = True
@@ -113,15 +115,26 @@ class NetworkScreen(Screen):
     def pick(self, ap):
         ssid = ap["ssid"]
         if ap["locked"]:
-            self.app.keyboard(f"Password for {ssid}", "", lambda pw: self.join(ssid, pw), mode="password",
+            self.app.keyboard(f"Password for {ssid}", "", lambda pw: self.ask_restart(ssid, pw), mode="password",
                               ok_label="Join")
+        elif self.grbl.fluidnc:
+            self.grbl.set_msg("FluidNC only joins networks with a password", True)
         else:
             self.app.confirm(f"Join {ssid}?", "This network is open (no password).", "Join", gfx.GREEN,
                              lambda: self.join(ssid, ""), icon="wifi")
 
+    def ask_restart(self, ssid, password):
+        if not self.grbl.fluidnc:
+            self.join(ssid, password)
+        elif len(password) < 8:
+            self.grbl.set_msg("The password needs 8 characters or more", True)
+        else:
+            self.app.confirm(f"Join {ssid}?", RESTARTS, "Join", gfx.ORANGE, lambda: self.join(ssid, password),
+                             icon="wifi")
+
     def other(self):
         self.app.keyboard("Network name (SSID)", "", lambda s: s and self.app.keyboard(
-            f"Password for {s} (empty if open)", "", lambda pw: self.join(s, pw), mode="password", ok_label="Join"))
+            f"Password for {s} (empty if open)", "", lambda pw: self.ask_restart(s, pw), mode="password", ok_label="Join"))
 
     def tap(self, x, y):
         i = int(y // ROW)
@@ -157,6 +170,7 @@ class NetworkScreen(Screen):
         y = r.bottom + GAP
         bw = (W - 2 * M - 3 * GAP) // 4
         ok = self.can_change()
+        restarts = " " + RESTARTS if g.fluidnc else ""
         ui.add("scan", (M, y, bw, BH), "Scan", "refresh", size=22, stack=True,
                enabled=g.connected and not g.job_active and not g.net_unsupported and not self.busy(),
                on_click=self.scan)
@@ -165,12 +179,13 @@ class NetworkScreen(Screen):
         ui.add("ap", (M + 2 * (bw + GAP), y, bw, BH), "Hotspot", "hotspot", size=22, stack=True,
                enabled=ok and not g.net_unsupported,
                on_click=lambda: self.app.confirm("Start the hotspot?", "The controller leaves your network and "
-                                                 "makes its own (MKS_DLC). A WiFi link from the Pi will drop.",
+                                                 f"makes its own ({'FluidNC' if g.fluidnc else 'MKS_DLC'}). A WiFi link "
+                                                 "from the Pi will drop." + restarts,
                                                  "Hotspot", gfx.ORANGE, lambda: self.set_mode("AP"), icon="hotspot"))
         ui.add("off", (M + 3 * (bw + GAP), y, bw, BH), "Off", "power", gfx.RED, size=22, stack=True,
                enabled=ok and not g.net_unsupported,
                on_click=lambda: self.app.confirm("Turn WiFi off?", "The controller's WiFi turns off until you turn "
-                                                 "it back on here.", "Turn off", gfx.RED,
+                                                 "it back on here." + restarts, "Turn off", gfx.RED,
                                                  lambda: self.set_mode("OFF"), icon="power"))
         y += BH + GAP
         box = pygame.Rect(M, y, W - 2 * M, 1156 - y)

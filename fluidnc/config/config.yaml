@@ -1,0 +1,137 @@
+# FluidNC settings for a 3018 CNC: MKS DLC32 V2.1/V2.2, BTT TMC2209 V1.3 step/dir drivers,
+# 500 W spindle through a PWM-to-0-10V board, Raspberry Pi controller on the EXP1 serial pins.
+#
+# FluidNC keeps the machine settings in this file instead of the old $ numbers. The $ number each
+# line replaces is given beside it. Lines marked CHECK were advised but never read back.
+
+board: MKS DLC32 V2.1/V2.2
+name: 3018 DLC32
+
+stepping:
+  engine: I2S_STATIC
+  idle_ms: 255                    # $1=255: motors stay locked (CHECK)
+  pulse_us: 10                    # $0
+  dir_delay_us: 1
+  disable_delay_us: 0
+
+axes:
+  shared_stepper_disable_pin: I2SO.0
+
+  # Homing is to the MAX end of every axis. After homing the machine sits pulled 1 mm off the
+  # switches and that place is machine 0,0,0, so all machine positions are 0 or negative. The old
+  # firmware called the same place -1,-1,-1. The travel below keeps the far ends where they were.
+  x:
+    steps_per_mm: 800             # $100
+    max_rate_mm_per_min: 1500     # $110
+    acceleration_mm_per_sec2: 500 # $120
+    max_travel_mm: 267            # $130=268 less the 1 mm pull-off
+    soft_limits: true             # $20
+    homing:
+      cycle: 2                    # with Y, after Z
+      positive_direction: true    # $23=0
+      mpos_mm: 0
+      feed_mm_per_min: 300        # $24
+      seek_mm_per_min: 1000       # $25
+      settle_ms: 250              # $26
+    motor0:
+      # MIN and MAX switches (NO contacts) are joined on J9, so this one pin is both ends.
+      limit_all_pin: gpio.36:low  # $5=1
+      hard_limits: true           # $21
+      pulloff_mm: 1               # $27
+      stepstick:
+        step_pin: I2SO.1
+        direction_pin: I2SO.2
+
+  y:
+    steps_per_mm: 800             # $101
+    max_rate_mm_per_min: 1000     # $111
+    acceleration_mm_per_sec2: 500 # $121
+    max_travel_mm: 309            # $131=310 less the pull-off
+    soft_limits: true
+    homing:
+      cycle: 2
+      positive_direction: true
+      mpos_mm: 0
+      feed_mm_per_min: 300
+      seek_mm_per_min: 1000
+      settle_ms: 250
+    motor0:
+      limit_all_pin: gpio.35:low  # J10
+      hard_limits: true
+      pulloff_mm: 1
+      stepstick:
+        step_pin: I2SO.5
+        direction_pin: I2SO.6:low # $3=6: Y and Z run reversed
+
+  z:
+    steps_per_mm: 800             # $102
+    max_rate_mm_per_min: 600      # $112
+    acceleration_mm_per_sec2: 500 # $122
+    max_travel_mm: 41             # $132=42 less the pull-off
+    soft_limits: true
+    homing:
+      cycle: 1                    # Z lifts clear first
+      positive_direction: true
+      mpos_mm: 0
+      feed_mm_per_min: 300
+      seek_mm_per_min: 600
+      settle_ms: 250
+    motor0:
+      limit_all_pin: gpio.34:low  # J11
+      hard_limits: true
+      pulloff_mm: 1
+      stepstick:
+        step_pin: I2SO.3
+        direction_pin: I2SO.4:low
+
+i2so:
+  bck_pin: gpio.16
+  data_pin: gpio.21
+  ws_pin: gpio.17
+
+spi:
+  miso_pin: gpio.12
+  mosi_pin: gpio.13
+  sck_pin: gpio.14
+
+sdcard:
+  cs_pin: gpio.15
+  card_detect_pin: gpio.39:low
+
+probe:
+  pin: gpio.22:low:pu             # $6
+  check_mode_start: true
+
+control:
+  # NC E-stop contact between SCL (IO4) and G on J2. Open (pressed, or not wired) = stop.
+  # Needs patches/0002: it latches until the button is released and $EStop/Reset is sent.
+  estop_pin: gpio.4:pu
+
+# The Raspberry Pi, on EXP1: yellow wire = IO25 (DLC32 sends), orange = IO33 (DLC32 receives)
+uart1:
+  txd_pin: gpio.25
+  rxd_pin: gpio.33
+  baud: 115200
+  mode: 8N1
+
+uart_channel1:
+  uart_num: 1
+  report_interval_ms: 0           # the Pi asks for the status itself
+
+PWM:
+  output_pin: gpio.32
+  pwm_hz: 1920                    # $28, inside the converter board's 1-3 kHz
+  speed_map: 0=0% 12000=100%      # $30=12000, $31=0 (CHECK)
+  spinup_ms: 2000                 # wait after starting: FluidNC has no gradual speed-up
+  spindown_ms: 2000
+  off_on_alarm: true
+  # Do not remove: the DLC32 has no separate spindle on/off wire, and without this line M5 would
+  # leave the spindle running at its last speed.
+  s0_with_disable: true
+
+start:
+  must_home: true
+
+arc_tolerance_mm: 0.002           # $12
+junction_deviation_mm: 0.01       # $11
+report_inches: false              # $13

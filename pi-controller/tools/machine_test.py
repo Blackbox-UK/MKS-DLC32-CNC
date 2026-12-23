@@ -543,6 +543,12 @@ class Tester:
             self.con.ok(f"firmware: {ver}   (reply in {rtt:.0f} ms)")
         else:
             self.con.warn(f"$I: {self.explain_error(err)}")
+        if "FluidNC" in ver:
+            self.con.fail("this DLC32 runs FluidNC, and this script is for the Grbl_Esp32 firmware only")
+            self.con.info("(it reads and writes $ settings that FluidNC keeps in config.yaml instead).")
+            self.con.info("Use the first tests in fluidnc/INSTALL.md.")
+            self.result("link", "FAIL", "FluidNC")
+            raise Quit()
         state = st["state"]
         if state == "Alarm":
             self.con.info("state ALARM: normal at power-up when homing is enabled. It gets unlocked before moving.")

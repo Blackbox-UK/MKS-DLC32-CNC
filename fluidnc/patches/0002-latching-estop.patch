@@ -1,0 +1,320 @@
+diff --git a/FluidNC/src/Control.cpp b/FluidNC/src/Control.cpp
+index ff77b4bf..be4b8b95 100644
+--- a/FluidNC/src/Control.cpp
++++ b/FluidNC/src/Control.cpp
+@@ -90,10 +90,12 @@ Control::Control() {
+     // @config estop_pin
+     // @default NO_PIN
+     // @pin_attributes input
+-    // Functionally identical to fault_pin (same hard stop + critical alarm behavior) --
+-    // this one is intended for a user-operated emergency-stop switch. Note that this alone
+-    // is only a control-input-level stop; a true e-stop should also cut power directly.
+-    _pins.push_back(new ControlPin(&faultPinEvent, "estop_pin", 'E'));
++    // Hard stop + critical alarm like fault_pin, for a user-operated emergency-stop
++    // switch, and latched: motion, homing, unlock and G-code stay refused until the
++    // button is released AND $EStop/Reset is sent. Note that this alone is only a
++    // control-input-level stop; a true e-stop should also cut power directly.
++    _estopPin = new EStopPin(&estopEvent);
++    _pins.push_back(_estopPin);
+ 
+     // @config homing_button_pin
+     // @default NO_PIN
+@@ -114,7 +116,12 @@ Control::Control() {
+ 
+ void Control::init() {
+     for (auto pin : _pins) {
+-        pin->init();
++        // _estopPin has its own init(), which is not virtual in InputPin
++        if (pin == _estopPin) {
++            _estopPin->init();
++        } else {
++            pin->init();
++        }
+     }
+     // _singleBlockPin must work regardless of whether single_block_pin: was configured
+     // above, so register it directly as a virtual pin, reachable on every channel.
+@@ -140,6 +147,9 @@ std::string Control::report_status() {
+ }
+ 
+ bool Control::pins_block_unlock() {
++    if (estop_latched()) {
++        return true;
++    }
+     std::string blockers("FE");  // Fault, E-Stop block unlock and homing
+     for (auto pin : _pins) {
+         if (pin->get() && blockers.find(pin->letter()) != std::string::npos) {
+@@ -149,6 +159,14 @@ bool Control::pins_block_unlock() {
+     return false;
+ }
+ 
++bool Control::estop_reset() {
++    if (_estopPin->get()) {
++        return false;
++    }
++    _estopPin->clear();
++    return true;
++}
++
+ bool Control::stuck() {
+     for (auto pin : _pins) {
+         if (pin->get()) {
+diff --git a/FluidNC/src/Control.h b/FluidNC/src/Control.h
+index 87937bd6..e92ca82d 100644
+--- a/FluidNC/src/Control.h
++++ b/FluidNC/src/Control.h
+@@ -15,6 +15,8 @@ public:
+ 
+     std::vector<InputPin*> _pins;
+ 
++    EStopPin* _estopPin;
++
+     // Unlike the other entries in _pins, this has no bound Event and is not gated by
+     // YAML config to work -- init() always registers it as a virtual pin (Channel.h),
+     // so it is recognized on every channel regardless of configuration. It can
+@@ -33,6 +35,11 @@ public:
+     bool safety_door_ajar();
+     bool pins_block_unlock();
+ 
++    // Latched E-stop. The latch outlives Ctrl-X, $X and $H.
++    bool estop_pressed() { return _estopPin->get(); }
++    bool estop_latched() { return _estopPin->latched(); }
++    bool estop_reset();  // false while the button is still pressed
++
+     std::string report_status();
+ 
+     ~Control() = default;
+diff --git a/FluidNC/src/ControlPin.h b/FluidNC/src/ControlPin.h
+index 91230ce2..6fb03643 100644
+--- a/FluidNC/src/ControlPin.h
++++ b/FluidNC/src/ControlPin.h
+@@ -1,6 +1,8 @@
+ #pragma once
+ 
+ #include "Machine/EventPin.h"
++#include "Protocol.h"  // protocol_send_event
++#include "System.h"    // state_is
+ namespace Machine {
+     class ControlPin : public EventPin {
+     public:
+@@ -9,4 +11,32 @@ namespace Machine {
+ 
+         ~ControlPin();
+     };
++
++    // The E-stop input. Going active latches the stop; only a released button plus
++    // $EStop/Reset clears it (see Control::estop_reset()). Unlike the other control
++    // pins it acts in every state, including while the machine is already in Alarm.
++    class EStopPin : public ControlPin {
++        volatile bool _latched = false;
++
++    public:
++        EStopPin(const Event* event) : ControlPin(event, "estop_pin", 'E') {}
++
++        void init() {
++            ControlPin::init();
++            if (get()) {
++                _latched = true;  // Pressed, or not wired, at power-up: start stopped
++            }
++        }
++        void trigger(bool active) override {
++            InputPin::trigger(active);
++            if (active) {
++                _latched = true;
++                if (!state_is(State::Starting)) {
++                    protocol_send_event(_event, this);
++                }
++            }
++        }
++        bool latched() { return _latched; }
++        void clear() { _latched = false; }
++    };
+ }
+diff --git a/FluidNC/src/Error.cpp b/FluidNC/src/Error.cpp
+index db1cfb7a..8ff46029 100644
+--- a/FluidNC/src/Error.cpp
++++ b/FluidNC/src/Error.cpp
+@@ -75,6 +75,7 @@ const std::map<Error, const char*> ErrorNames = {
+     { Error::BadPinSpecification, "Bad Pin Specification" },
+     { Error::BadRuntimeConfigSetting, "Bad Runtime Config Setting" },
+     { Error::JogCancelled, "Jog Cancelled" },
++    { Error::EStopActive, "E-stop: release the button, then $EStop/Reset" },
+     { Error::ConfigurationInvalid, "Configuration is invalid. Check boot messages for ERR's." },
+     { Error::UploadFailed, "File Upload Failed" },
+     { Error::DownloadFailed, "File Download Failed" },
+diff --git a/FluidNC/src/Error.h b/FluidNC/src/Error.h
+index 1ad366af..74f00c79 100644
+--- a/FluidNC/src/Error.h
++++ b/FluidNC/src/Error.h
+@@ -78,6 +78,7 @@ enum class Error : uint8_t {
+     Deferred                     = 115,  // Internal: handed to cmd_queue, ack comes later
+     AnotherInterfaceBusy         = 120,
+     JogCancelled                 = 130,
++    EStopActive                  = 140,
+     BadPinSpecification          = 150,
+     BadRuntimeConfigSetting      = 151,
+     ConfigurationInvalid         = 152,
+diff --git a/FluidNC/src/ProcessSettings.cpp b/FluidNC/src/ProcessSettings.cpp
+index 4e2e81b4..43c99532 100644
+--- a/FluidNC/src/ProcessSettings.cpp
++++ b/FluidNC/src/ProcessSettings.cpp
+@@ -306,7 +306,22 @@ static Error gcode_block_mode(const char* value, AuthenticationLevel auth_level,
+     return Error::Ok;
+ }
+ 
++// Clears the E-stop latch, but only once the button is released. The machine ends
++// in Alarm (not homed), exactly as after a Ctrl-X from any other critical alarm.
++static Error estop_reset(const char* value, AuthenticationLevel auth_level, Channel& out) {
++    if (!config->_control->estop_latched()) {
++        return Error::Ok;
++    }
++    if (!config->_control->estop_reset()) {
++        return Error::EStopActive;
++    }
++    protocol_send_event(&rtResetEvent);
++    return Error::Ok;
++}
+ static Error disable_alarm_lock(const char* value, AuthenticationLevel auth_level, Channel& out) {
++    if (config->_control->estop_latched()) {
++        return Error::EStopActive;
++    }
+     if (state_is(State::ConfigAlarm)) {
+         return Error::ConfigurationInvalid;
+     }
+@@ -429,6 +444,9 @@ static Error cmd_log_verbose(const char* value, AuthenticationLevel auth_level,
+     return Error::Ok;
+ }
+ static Error home(AxisMask axisMask, Channel& out) {
++    if (config->_control->estop_latched()) {
++        return Error::EStopActive;
++    }
+     // see if blocking control switches are active
+     if (config->_control->pins_block_unlock()) {
+         return Error::CheckStartupPins;
+@@ -614,6 +632,10 @@ static Error doJog(const char* value, AuthenticationLevel auth_level, Channel& o
+         return Error::ConfigurationInvalid;
+     }
+ 
++    if (config->_control->estop_latched()) {
++        return Error::EStopActive;
++    }
++
+     // For jogging, you must give gc_execute_line() a line that
+     // begins with $J=.  There are several ways we can get here,
+     // including  $J, $J=xxx, [J]xxx.  For any form other than
+@@ -1085,6 +1107,7 @@ void make_user_commands() {
+     new ReportCommand("E", "Errors/List", listErrors, anyState);
+     new UserCommand("C", "GCode/Check", toggle_check_mode, anyState);
+     new ReportCommand("GB", "GCode/BlockMode", gcode_block_mode, anyState);
++    new UserCommand("ES", "EStop/Reset", estop_reset, anyState);
+     new UserCommand("X", "Alarm/Disable", disable_alarm_lock, anyState);
+     new UserCommand("NVX", "Settings/Erase", Setting::eraseNVS, notIdleOrAlarm, WA);
+     new ReportCommand("V", "Settings/Stats", Setting::report_nvs_stats, notIdleOrAlarm);
+@@ -1371,7 +1394,8 @@ Error execute_line(const char* line, Channel& channel, AuthenticationLevel auth_
+         return run_command_inline(line, channel, auth_level);
+     }
+     // Everything else is gcode. Block if in alarm or jog mode.
+-    if (state_is(State::Alarm) || state_is(State::ConfigAlarm) || state_is(State::Jog)) {
++    if (state_is(State::Alarm) || state_is(State::ConfigAlarm) || state_is(State::Critical) || state_is(State::Jog) ||
++        config->_control->estop_latched()) {
+         return Error::SystemGcLock;
+     }
+     Error result = gc_execute_line(line, channel);
+diff --git a/FluidNC/src/Protocol.cpp b/FluidNC/src/Protocol.cpp
+index 161fd6a6..d6ab26cb 100644
+--- a/FluidNC/src/Protocol.cpp
++++ b/FluidNC/src/Protocol.cpp
+@@ -722,7 +722,10 @@ static void protocol_do_start() {
+         return;
+     }
+     Homing::set_all_axes_unhomed();
+-    if (Homing::unhomed_axes()) {
++    if (config->_control->estop_latched()) {
++        // Pressed, or not wired, at power-up
++        send_alarm(ExecAlarm::HardStop);
++    } else if (Homing::unhomed_axes()) {
+         // If there is an axis with homing configured, enter Alarm state on startup
+         send_alarm(ExecAlarm::Unhomed);
+     } else {
+@@ -733,6 +736,9 @@ static void protocol_do_start() {
+ 
+ static void protocol_do_alarm(void* alarmVoid) {
+     lastAlarm = (ExecAlarm)((int)(intptr_t)alarmVoid);
++    if (config->_control->estop_latched()) {
++        lastAlarm = ExecAlarm::HardStop;  // Nothing downgrades a latched E-stop
++    }
+     if (spindle->_off_on_alarm) {
+         spindle->stop();
+     }
+@@ -1452,6 +1458,27 @@ static void protocol_do_fault_pin(void* arg) {
+     ControlPin* pin = (ControlPin*)arg;
+     log_info("Stopped by " << pin->legend());
+ }
++// The E-stop button. Acts in every state; the latch itself was set by EStopPin::trigger().
++// It also does the work of a Ctrl-X. Without that, a line waiting for the planner to empty would
++// wait for ever, so $EStop/Reset could not be answered, and it would run on when it was let go.
++static void protocol_do_estop(void* arg) {
++    if (state_is(State::ConfigAlarm)) {
++        return;  // Nothing can move, and that alarm must not be replaced
++    }
++    if (inMotionState() || sys.step_control.executeHold || sys.step_control.executeSysMotion) {
++        Stepper::reset();  // Stop stepping immediately, possibly losing position
++    }
++    if (spindle) {
++        spindle->stop();
++    }
++    if (state_is(State::Homing)) {
++        Machine::Homing::fail(ExecAlarm::HardStop);
++    }
++    protocol_do_alarm((void*)ExecAlarm::HardStop);
++    log_info("Stopped by the E-stop button");
++    protocol_do_late_reset();
++    protocol_send_event(&restartEvent);
++}
+ void protocol_do_rt_reset() {
+     if (state_is(State::Homing)) {
+         Machine::Homing::fail(ExecAlarm::HomingFailReset);
+@@ -1469,6 +1496,9 @@ void protocol_do_rt_reset() {
+     } else if (!state_is(State::Alarm)) {
+         set_state(State::Idle);
+     }
++    if (config->_control->estop_latched() && !state_is(State::ConfigAlarm)) {
++        protocol_do_alarm((void*)ExecAlarm::HardStop);  // Ctrl-X does not clear a latched E-stop
++    }
+     protocol_do_late_reset();
+     protocol_send_event(&restartEvent);
+ }
+@@ -1496,6 +1526,7 @@ const ArgEvent spindleOverrideEvent { protocol_do_spindle_override };
+ const ArgEvent accessoryOverrideEvent { protocol_do_accessory_override };
+ const ArgEvent limitEvent { protocol_do_limit };
+ const ArgEvent faultPinEvent { protocol_do_fault_pin };
++const ArgEvent estopEvent { protocol_do_estop };
+ const ArgEvent reportStatusEvent { report_realtime_status_wrap };
+ const ArgEvent pinActiveEvent { protocol_do_pin_active };
+ const ArgEvent pinInactiveEvent { protocol_do_pin_inactive };
+diff --git a/FluidNC/src/Protocol.h b/FluidNC/src/Protocol.h
+index 417f6cbf..4c19f87a 100644
+--- a/FluidNC/src/Protocol.h
++++ b/FluidNC/src/Protocol.h
+@@ -76,6 +76,7 @@ extern const ArgEvent spindleOverrideEvent;
+ extern const ArgEvent accessoryOverrideEvent;
+ extern const ArgEvent limitEvent;
+ extern const ArgEvent faultPinEvent;
++extern const ArgEvent estopEvent;
+ extern const ArgEvent pinActiveEvent;
+ extern const ArgEvent pinInactiveEvent;
+ 
+diff --git a/FluidNC/src/Report.cpp b/FluidNC/src/Report.cpp
+index d08ddbf6..c8208529 100644
+--- a/FluidNC/src/Report.cpp
++++ b/FluidNC/src/Report.cpp
+@@ -538,6 +538,10 @@ void report_realtime_status(Channel& channel) {
+     if (report_pin_string.length()) {
+         msg << "|Pn:" << report_pin_string;
+     }
++    if (config->_control->estop_latched()) {
++        // 1 = button pressed, 0 = released but not reset yet; absent = no E-stop
++        msg << "|ES:" << (config->_control->estop_pressed() ? 1 : 0);
++    }
+ 
+     if (report_wco_counter > 0) {
+         report_wco_counter--;

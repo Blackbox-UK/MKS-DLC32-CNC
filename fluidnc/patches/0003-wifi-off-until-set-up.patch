@@ -1,0 +1,13 @@
+diff --git a/FluidNC/src/WebUI/WifiConfig.cpp b/FluidNC/src/WebUI/WifiConfig.cpp
+index a01cb4e9..95ba3163 100644
+--- a/FluidNC/src/WebUI/WifiConfig.cpp
++++ b/FluidNC/src/WebUI/WifiConfig.cpp
+@@ -692,7 +692,7 @@ namespace WebUI {
+                 "Station Security", WEBSET, WA, NULL, "Sta/MinSecurity", wifiImpl().staSecurityDefault(), wifiImpl().staSecurityOptions());
+             _sta_password = new PasswordSetting("Station Password", "ESP101", "Sta/Password", "");
+ 
+-            _mode = new EnumSetting("WiFi mode", WEBSET, WA, "ESP116", "WiFi/Mode", WiFiFallback, &wifiModeOptions);
++            _mode = new EnumSetting("WiFi mode", WEBSET, WA, "ESP116", "WiFi/Mode", WiFiOff, &wifiModeOptions);
+             if (wifiImpl().supportsPsMode()) {
+                 _wifi_ps_mode = new EnumSetting(
+                     "WiFi power saving mode", WEBSET, WA, NULL, "WiFi/PsMode", wifiImpl().psModeDefault(), wifiImpl().psModeOptions());

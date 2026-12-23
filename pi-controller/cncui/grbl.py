@@ -13,6 +13,7 @@ import re
 import threading
 import time
 
+from . import fluidnc
 from .link import LinkError
 
 ST_UNKNOWN, ST_IDLE, ST_RUN, ST_HOLD, ST_JOG, ST_ALARM, ST_DOOR, ST_CHECK, ST_HOME, ST_SLEEP = range(10)
@@ -58,12 +59,12 @@ ERRORS = {
 }
 
 
-def alarm_text(code):
-    return ALARMS.get(code, "Unlock or home")
+def alarm_text(code, fluid=False):
+    return (fluid and fluidnc.ALARMS.get(code)) or ALARMS.get(code, "Unlock or home")
 
 
-def error_text(code):
-    return ERRORS.get(code, "Command rejected")
+def error_text(code, fluid=False):
+    return (fluid and fluidnc.ERRORS.get(code)) or ERRORS.get(code, "Command rejected")
 
 
 def _floats(s, n=3):
@@ -165,6 +166,7 @@ class Grbl:
     LINK_TIMEOUT = 2.5     # no reply for this long = not connected
     REBOOT_GAP = 1.0       # a start-up banner after this much silence = the controller restarted
     OK_TIMEOUT = 20.0      # give up waiting for "ok" to a UI command
+    RESTART_S = 15.0       # a restart we asked for ourselves may take this long
     PLAN_SIZE = 16
 
     def __init__(self, link, rx_buffer=127, status_ms=200):
@@ -184,6 +186,10 @@ class Grbl:
         self._stop_pending_at = None
         self._scan_n = []
         self._after_connect = False
+        self._after_reset = None     # (command, time) to send once a Ctrl-X has been answered
+        self._restart_until = 0.0    # we told the controller to restart: silence until then is no E-stop
+        self._answer = None          # lines of an answer that is read as a whole (FluidNC WiFi)
+        self._listing = None         # fluidnc.SdListing while $SD/List is answered
         # Emergency stop: None, "active", or "released" (button out, not reset on the screen yet).
         # The DLC32 reports its E-stop input itself (estop_dlc). A controller that goes silent
         # (no power, cable off, held in reset through J5) is treated as a stop too. Kept when
@@ -230,6 +236,8 @@ class Grbl:
         self.sd_line_text = ""
         self.sd_started = None
         self.version = ""
+        self.banner = ""         # FluidNC's own start-up line: PC senders look for "Grbl" in it
+        self.fluidnc = False     # the DLC32 runs FluidNC, not the Grbl_Esp32 firmware
         self.alarm_code = None   # code of the last ALARM:n line
         self.settings = {}
         self.settings_seq = 0
@@ -258,7 +266,7 @@ class Grbl:
         self._changed()
 
     def _log(self, kind, text):
-        for secret in ("$Net/Pass=", "[ESP101]"):
+        for secret in ("$Net/Pass=", "[ESP101]", "$Sta/Password="):
             if text.startswith(secret):
                 text = secret + ("********" if len(text) > len(secret) else "")
         self.log.append((kind, text))
@@ -329,6 +337,66 @@ class Grbl:
                 return False
             self._cmdq.append(line)
         return True
+
+    # ---- alarm, homing
+    def alarm_text(self, code):
+        return alarm_text(code, self.fluidnc)
+
+    def error_text(self, code):
+        return error_text(code, self.fluidnc)
+
+    def unlock(self):
+        return self._from_alarm("$X")
+
+    def home(self, axis=""):
+        return self._from_alarm("$H" + axis)
+
+    def _from_alarm(self, line):
+        """Send $X or $H. After a limit alarm FluidNC ignores both until it gets a Ctrl-X first."""
+        if self.fluidnc and self.state == ST_ALARM and self.alarm_code in (None,) + fluidnc.CRITICAL_ALARMS:
+            if not self.connected or self.estop is not None:
+                return self.send(line)  # says why not
+            self._after_reset = (line, time.monotonic())
+            self.realtime(RT_RESET)
+            return True
+        return self.send(line)
+
+    # ---- the controller's own WiFi
+    def net_status(self):
+        return self.send("$WiFi/Status" if self.fluidnc else "$Net/Status", quiet=True)
+
+    def net_scan(self):
+        if self.fluidnc:
+            self.scan_busy = True
+        return self.send("$WiFi/ListAPs" if self.fluidnc else "$Net/Scan", quiet=True)
+
+    def net_join(self, ssid, password):
+        """Join a network. Returns "wait" if the result will follow, "restart" if the controller restarts."""
+        if self.fluidnc:
+            self.send("$Sta/SSID=" + fluidnc.escape(ssid))
+            self.send("$Sta/Password=" + fluidnc.escape(password))
+            self.net_mode("STA")
+            return "restart"
+        if self.net_unsupported:
+            # controller without $Net/...: save and restart it
+            self.send(f"[ESP100]{ssid}")
+            self.send(f"[ESP101]{password}")
+            self.send("[ESP110]STA")
+            self.send("[ESP444]RESTART")
+            return "restart"
+        self.send(f"$Net/SSID={ssid}")
+        self.send(f"$Net/Pass={password}")
+        self.send("$Net/Reconnect=STA")
+        return "wait"
+
+    def net_mode(self, mode):
+        """STA, AP or OFF. FluidNC only reads this when it starts, so it is restarted."""
+        if self.fluidnc:
+            self.send("$WiFi/Mode=" + ("Off" if mode == "OFF" else mode))
+            self.send("$System/Control=RESTART")
+            return "restart"
+        self.send(f"$Net/Reconnect={mode}")
+        return "wait"
 
     # ---- emergency stop
     def clear_estop(self):
@@ -574,7 +642,7 @@ class Grbl:
                 self._log(LOG_TX, name)
 
         # link timeout
-        if self.connected and now - self._last_rx > self.LINK_TIMEOUT:
+        if self.connected and now - self._last_rx > self.LINK_TIMEOUT and now > self._restart_until:
             self.connected = False
             self.state = ST_UNKNOWN
             self.state_text = "----"
@@ -599,9 +667,13 @@ class Grbl:
                     self.job.error_msg = "Stopped"
                 self.set_msg("Stopped")
 
-        # UI command timeout
-        if self._inflight and self._inflight[0][1] == "cmd" and now - self._inflight_at > self.OK_TIMEOUT:
+        # UI command timeout. Not while moving: FluidNC answers $H and $SD/Run when they are done.
+        if self.sd_running or self.state in (ST_RUN, ST_HOLD, ST_HOME, ST_JOG):
+            self._inflight_at = now
+        elif self._inflight and self._inflight[0][1] == "cmd" and now - self._inflight_at > self.OK_TIMEOUT:
             self._inflight.popleft()
+        if self._after_reset is not None and now - self._after_reset[1] > 5.0:
+            self._after_reset = None
 
         if self.connected:
             self._send_job_lines()
@@ -626,6 +698,10 @@ class Grbl:
         if line.startswith("$SD/List"):
             self.sd_files = []
             self.sd_files_loading = True
+            self._listing = fluidnc.SdListing() if self.fluidnc else None
+        self._answer = [] if line in ("$WiFi/Status", "$WiFi/ListAPs") else None
+        if line in ("$System/Control=RESTART", "[ESP444]RESTART"):
+            self._restart_until = time.monotonic() + self.RESTART_S
         if line.startswith("$Net/Scan"):
             self._scan_n = []
         data = (line + "\n").encode("utf-8", "replace")
@@ -682,7 +758,14 @@ class Grbl:
             now = time.monotonic()
             silent = now - self._last_rx
             self._last_rx = now
-            restarted = s.startswith("Grbl ") and silent > self.REBOOT_GAP
+            # FluidNC says [MSG:RST] when it starts, and its banner follows too soon to tell by the silence
+            restarted = (s.startswith("Grbl ") and silent > self.REBOOT_GAP) or s == "[MSG:RST]"
+            expected = now < self._restart_until
+            if restarted and expected:
+                restarted = False
+                self._log(LOG_INFO, "Controller restarted, as asked")
+            if expected and s.startswith("Grbl "):
+                self._restart_until = 0.0
             if not self.connected:
                 self.connected = True
                 self.set_msg("Connected")
@@ -701,6 +784,9 @@ class Grbl:
                 self._after_connect = False
                 self._queue_startup()
             self._changed()
+            return
+        if self._answer is not None and s != "ok" and not s.startswith(("error", "ALARM:", "Grbl ", "[MSG:")):
+            self._answer.append(s)
             return
         if s == "ok":
             self._reply(None)
@@ -724,7 +810,7 @@ class Grbl:
                 code = 0
             self.state = ST_ALARM
             self.alarm_code = code or None
-            self.set_msg(f"Alarm {code}: {alarm_text(code)}", True)
+            self.set_msg(f"Alarm {code}: {self.alarm_text(code)}", True)
             with self._lock:
                 self._cmdq.clear()  # anything queued behind a failed probe or homing must not run
                 self._remoteq.clear()
@@ -732,13 +818,16 @@ class Grbl:
             if j is not None and j.active:
                 j.state = PiJob.ABORTED
                 j.ended = time.monotonic()
-                j.error_msg = f"Alarm {code}: {alarm_text(code)}"
+                j.error_msg = f"Alarm {code}: {self.alarm_text(code)}"
                 self._inflight.clear()
             return
         if s.startswith("Grbl ") or s.startswith("[VER:"):
+            fluid = fluidnc.version(s)
+            self.fluidnc = bool(fluid)
+            self.banner = f"Grbl 4.1 [{fluid} '$' for help]" if fluid else ""
             if s.startswith("Grbl "):
                 # controller (re)started: drop anything waiting for an answer
-                self.version = s.split("[")[0].strip()
+                self.version = fluid or s.split("[")[0].strip()
                 with self._lock:
                     self._cmdq.clear()
                     self._remoteq.clear()
@@ -752,9 +841,15 @@ class Grbl:
                 self._log(LOG_RX, s)
                 self.set_msg(s)
                 self._after_connect = True
+                self._answer = None
+                if self._after_reset is not None:
+                    if self.estop is None:
+                        with self._lock:
+                            self._cmdq.append(self._after_reset[0])
+                    self._after_reset = None
             else:
                 v = s[5:].rstrip("]").split(":")[0]
-                self.version = "Grbl " + v
+                self.version = fluid or "Grbl " + v
                 self._log(LOG_RX, s)
             self._changed()
             return
@@ -783,10 +878,18 @@ class Grbl:
                 self.scan_busy = False
                 self.aps = list(self._scan_n)
                 self.aps_seq += 1
-        elif s.startswith("[FILE:"):
-            self._parse_file(s)
+        elif s.startswith(("[FILE:", "[DIR:")):
+            if self._listing is not None:
+                self._listing.line(s)
+                self.sd_files = list(self._listing.files)
+            elif s.startswith("[FILE:"):
+                self._parse_file(s)
         elif s.startswith("[MSG:"):
-            self.set_msg(s[5:].rstrip("]"))
+            text = s[5:].rstrip("]")
+            if text.startswith("ERR: "):
+                self.set_msg(text[5:], True)
+            elif not text.startswith(("INFO: ", "DBG: ", "RST", "Machine: ")):  # those are only for the log
+                self.set_msg(text)
         elif re.fullmatch(r"\d+\.\d+\.\d+\.\d+", s):
             self.ip = s  # reply to [ESP111]
         self._changed()
@@ -800,7 +903,7 @@ class Grbl:
     def _reply(self, code):
         if not self._inflight:
             if code is not None:
-                self.set_msg(f"Error {code}: {error_text(code)}", True)
+                self.set_msg(f"Error {code}: {self.error_text(code)}", True)
             return
         _, tag, ref = self._inflight.popleft()
         if tag == "remote":
@@ -829,7 +932,7 @@ class Grbl:
                 if code is not None:
                     j.errors += 1
                     src = j.job.src_line[ref] if ref < len(j.job.src_line) else ref + 1
-                    j.error_msg = f"Line {src}: error {code}: {error_text(code)}"
+                    j.error_msg = f"Line {src}: error {code}: {self.error_text(code)}"
                     self.set_msg(j.error_msg, True)
                     if j.state == PiJob.RUNNING:
                         j.state = PiJob.PAUSED
@@ -846,13 +949,27 @@ class Grbl:
             if code is not None:
                 if ref.startswith("$Net/") and code == 3:
                     self.net_unsupported = True
-                self.set_msg(f"Error {code}: {error_text(code)}", True)
+                self.set_msg(f"Error {code}: {self.error_text(code)}", True)
             else:
                 self._setting_sent(ref)
+            if self._answer is not None:
+                answer, self._answer = self._answer, None
+                if code is None:
+                    self._net_answer(ref, answer)
             if re.search(r"G10|G92|G5[4-9]|G43|G49|M[345]|M[789]|\$X|\$H", ref) and "$G" not in self._cmdq:
                 with self._lock:
                     self._cmdq.append("$G")
         self._changed()
+
+    def _net_answer(self, line, answer):
+        if line == "$WiFi/Status":
+            self.net = fluidnc.parse_wifi_status(answer)
+            self.ip = self.net["ip"]
+            self.net_seq += 1
+        else:
+            self.aps = fluidnc.parse_aps(answer)
+            self.scan_busy = not self.aps  # it starts a scan and gives the result next time
+            self.aps_seq += 1
 
     def _setting_sent(self, line):
         """The controller accepted a $n=value line: keep our copy of the settings in step."""
