@@ -49,10 +49,31 @@ overflow-wrap:anywhere;min-height:2.6em}
 table{width:100%;border-collapse:collapse}th{text-align:left;color:var(--dim);font-size:13px;font-weight:500}
 th,td{padding:11px 16px;border-bottom:1px solid var(--line)}td:first-child{overflow-wrap:anywhere}
 th+th,td+td{text-align:right;white-space:nowrap}td+td{color:var(--dim)}
+.split{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px}
+.split .card{margin:0;height:calc(100vh - 170px);min-height:380px;display:flex;flex-direction:column}
+#v-viewer .card h2{flex:none}
+#vnote{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#vprog{min-width:90px}
+#path-file{color:var(--dim);font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tools{margin-left:auto;display:flex;gap:6px;flex:none}.tools button{padding:5px 11px;font-size:14px}
+.tools [aria-pressed=true]{background:#1769aa}
+.stage{position:relative;flex:1;min-height:0;background:#121212}
+#path{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+.stage p{position:absolute;margin:0;pointer-events:none;font-size:13px;color:var(--dim)}
+#pos{top:10px;left:14px;font-size:16px!important;color:#fff!important;font-variant-numeric:tabular-nums}
+#pos b{color:var(--dim);font-weight:500;margin-right:6px}#pos span{display:inline-block;min-width:4.6em}
+#path-note{inset:40% 10% auto;text-align:center;font-size:15px!important}
+#key{bottom:0;left:0;right:0;padding:6px 14px 8px;background:#121212cc;display:flex;flex-wrap:wrap;gap:2px 16px}
+#key i{display:inline-block;width:16px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+#code-list{flex:1;min-height:0;overflow:auto;position:relative;font:14px/22px Consolas,ui-monospace,monospace;overscroll-behavior:contain}
+#code-rows{position:relative}
+#code-rows div{position:absolute;left:0;min-width:100%;height:22px;padding-right:12px;white-space:pre}
+#code-rows b{display:inline-block;width:4.2em;margin-right:12px;text-align:right;font-weight:400;color:#777}
+#code-rows .past{color:#7a9c80}#code-rows .at{background:#1769aa;color:#fff}#code-rows .at b{color:#fff}
 #drop{position:fixed;inset:0;z-index:3;background:#000a;display:grid;place-items:center;font-size:24px;border:4px dashed var(--accent);pointer-events:none}
 @media(max-width:1000px){.cols{grid-template-columns:1fr;gap:0}}
+@media(max-width:1000px){.split{grid-template-columns:1fr}.split .card{height:62vh}.split .card+.card{height:300px;min-height:0}}
 @media(max-width:760px){
-nav{top:auto;right:0;width:auto;display:flex;padding:0;box-shadow:0 -2px 5px #0008}
+#hint{display:none}nav{top:auto;right:0;width:auto;display:flex;padding:0;box-shadow:0 -2px 5px #0008}
 nav a{flex:1;flex-direction:column;gap:2px;padding:7px 4px;font-size:12px;border-left:0;border-top:3px solid transparent}
 nav a[aria-current]{border-top-color:var(--accent)}
 main{margin-left:0;padding:12px 12px 76px}dl{grid-template-columns:repeat(2,1fr)}th,td{padding:10px 8px}
@@ -62,6 +83,7 @@ main{margin-left:0;padding:12px 12px 76px}dl{grid-template-columns:repeat(2,1fr)
 <h1>CNC</h1><span id="state">&hellip;</span></header>
 <nav>
 <a href="#dashboard"><svg viewBox="0 0 24 24"><path d="M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z"/></svg>Dashboard</a>
+<a href="#viewer"><svg viewBox="0 0 24 24"><path d="M4 20V8l8-5 8 5v8l-8 5-3-2M4 8l8 5 8-5M12 13v8"/></svg>G-code viewer</a>
 <a href="#webcam" id="nav-cam" hidden><svg viewBox="0 0 24 24"><path d="M3 7h12v10H3zM15 11l6-4v10l-6-4z"/></svg>Webcam</a>
 <a href="#files"><svg viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H6zM14 3v5h5M9 13h6M9 17h6"/></svg>G-code files</a>
 </nav>
@@ -82,6 +104,17 @@ main{margin-left:0;padding:12px 12px 76px}dl{grid-template-columns:repeat(2,1fr)
  <div><dt>Feed</dt><dd id="feed">-</dd></div><div><dt>Feed override</dt><dd id="fov">-</dd></div>
  <div><dt>Spindle</dt><dd id="rpm">-</dd></div><div><dt>Spindle override</dt><dd id="sov">-</dd></div></dl></div></div>
 </div></div></section>
+<section id="v-viewer" hidden><div class="card" style="height:auto;padding:0 16px"><div style="display:flex;align-items:center;gap:14px;height:48px">
+<span id="vnote" class="dim">&nbsp;</span><progress id="vprog" max="100" value="0" aria-label="Job progress"></progress><span id="vpct"></span></div></div>
+<div class="split"><div class="card"><h2>Toolpath <span id="path-file"></span><span class="tools">
+<button id="m-top">Top</button><button id="m-3d">3D</button><button id="m-fit">Fit</button></span></h2>
+<div class="stage"><canvas id="path" aria-label="Toolpath and tool position"></canvas>
+<p id="pos"><b>X</b><span id="px">-</span> <b>Y</b><span id="py">-</span> <b>Z</b><span id="pz">-</span></p><p id="path-note"></p>
+<p id="key"><span><i style="background:#4cd07d"></i>Cut</span><span><i style="background:#4aa3f0"></i>Still to cut</span>
+<span><i style="background:#6b6b6b"></i>Above the work</span><span><i style="background:#ffc53d"></i>Tool</span><span id="grid"></span>
+<span id="hint" style="margin-left:auto"></span></p></div></div>
+<div class="card"><h2>G-code <span class="tools"><button id="follow" hidden>Follow</button></span></h2>
+<div id="code-list" tabindex="0" aria-label="G-code"><div id="code-rows"></div></div></div></div></section>
 <section id="v-webcam" hidden><div class="card"><h2>Webcam <a id="full" target="_blank" rel="noopener">Full speed video</a></h2>
 <div class="cam"><span class="dim">Waiting for a picture</span><img alt="Live picture of the machine"></div></div></section>
 <section id="v-files" hidden><div class="card"><h2>G-code files <label class="btn">Upload
@@ -91,6 +124,7 @@ main{margin-left:0;padding:12px 12px 76px}dl{grid-template-columns:repeat(2,1fr)
 <p class="dim">You can also drop files anywhere on this page. They show up on the touchscreen under Files, Pi. Jobs are started there, not from here.</p></section>
 </main>
 <div id="drop" hidden>Drop G-code files to upload</div>
+<script src="/viewer.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const text = (id, t) => { if ($(id).textContent !== t) $(id).textContent = t; };
@@ -104,11 +138,12 @@ const time = s => {
 // ---- pages
 let view = "";
 function go() {
-  view = ["webcam", "files"].find(v => "#" + v === location.hash) || "dashboard";
-  for (const v of ["dashboard", "webcam", "files"]) $("v-" + v).hidden = v !== view;
+  view = ["viewer", "webcam", "files"].find(v => "#" + v === location.hash) || "dashboard";
+  for (const v of ["dashboard", "viewer", "webcam", "files"]) $("v-" + v).hidden = v !== view;
   document.querySelectorAll("nav a").forEach(a =>
     a.hash === "#" + view ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   if (view === "files") list();
+  if (view === "viewer") poll();
   picture();
 }
 
@@ -124,7 +159,7 @@ function show(d) {
   else if (d.estop) warn = "Emergency stop. " + (d.estop === "active" ? "The button is pressed." : "The button is released: reset on the touchscreen.");
   else if (off) warn = "The Pi has no link to the controller";
   else if (d.alarm) warn = "Alarm" + (d.alarm.code ? " " + d.alarm.code : "") + ": " + d.alarm.text;
-  else if (j && j.error) warn = "Job stopped itself. " + j.error;
+  else if (j && j.error && j.error !== "Stopped") warn = "Job stopped itself. " + j.error;
   $("warn").hidden = !warn;
   text("warn", warn);
   text("state", d.estop ? "E-stop" : off ? "No link" : d.state);
@@ -157,6 +192,12 @@ function show(d) {
   text("rpm", off ? "-" : d.spindle_on ? Math.round(d.spindle) + " rpm" : "Off");
   text("fov", off ? "-" : d.ov[0] + "%");
   text("sov", off ? "-" : d.ov[2] + "%");
+  if (view === "viewer") viewer.update(d);
+  // the viewer may already show the next file, while the job is still the last one
+  const mine = j && (!ended || !d.program || d.program.line !== null);
+  text("vnote", mine ? $("note").textContent : d.program ? "Not started" : "No job running");
+  $("vprog").value = mine && j.pct != null ? $("prog").value : 0;
+  text("vpct", mine && j.pct != null ? $("pct").textContent : "");
   const cam = d.camera ? "http://" + location.hostname + ":" + d.camera.snapshot_port : "";
   if (cam !== camera) {
     camera = cam;
@@ -184,7 +225,7 @@ async function poll() {
     document.title = "Offline CNC";
   }
   asking = false;
-  timer = setTimeout(poll, 1000);
+  timer = setTimeout(poll, view === "viewer" ? viewer.PERIOD : 1000);
 }
 
 // ---- webcam: one picture at a time, the next once this one is here. The Pi sets the pace: it

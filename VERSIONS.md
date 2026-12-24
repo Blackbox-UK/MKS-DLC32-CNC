@@ -36,6 +36,7 @@ it also reports only `2022042101`.
 
 | Version | Commit | What changed |
 |---|---|---|
+| 0.5.7 | not tagged yet | G-code viewer on the web page: the program with the line being run, and the toolpath from the top or in 3D with the tool on it |
 | 0.5.6 | not tagged yet | With DLC32 1.2.0 and an SD card in it, a job is copied to the card and run from there, and the Pi shows its progress. A pause or stop that gets lost on the wire is sent again. Without a card jobs are sent line by line as before |
 | 0.5.5 | not tagged yet | The web page at `http://<Pi IP>/` is now a dashboard: live job progress, position and webcam, next to the upload |
 | 0.5.4 | not tagged yet | With DLC32 1.1.5, every job line carries a counter and checksum, and lines damaged on the wire are sent again. Works as before with older firmware |

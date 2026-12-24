@@ -6,6 +6,7 @@ everything else is passed through to Grbl untouched.
 import math
 import os
 import re
+import time
 
 from .check import LineChecker
 
@@ -52,7 +53,20 @@ class Job:
         self.est_seconds = 0.0
         self.error = ""
         self.reject = None  # (index in lines, Grbl error code) of the first line the controller would refuse
+        self.id = str(time.time_ns())   # tells the web page when it needs to fetch the program again
+        self._text = None
         self.stamp = None   # what the file looked like when it was read, see changed()
+
+    def text(self):
+        """The lines to run on the line numbers they have in the file, and nothing on the others:
+        what the web page's G-code viewer reads."""
+        if self._text is None:
+            out = []
+            for n, s in zip(self.src_line, self.lines):
+                out.extend([""] * (n - 1 - len(out)))
+                out.append(s)
+            self._text = "\n".join(out)
+        return self._text
 
     def changed(self):
         """True if the file has been replaced since it was read. (A file that is gone, such as on

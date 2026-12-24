@@ -18,6 +18,18 @@ def _r(v, n=3):
     return round(float(v), n)
 
 
+def program(app):
+    """(gcode.Job, line number being run or None, finished) of the program to look at: the running
+    or last job, or else the file opened on the touchscreen. None if we don't have it."""
+    g, j, loaded = app.grbl, app.grbl.job, app.loaded
+    if j is not None and (j.active or loaded is None or loaded is j.job):
+        n = j.job.src_line
+        return j.job, n[min(j.exec_line, len(n) - 1)] if n and not j.copying else None, j.state == PiJob.DONE
+    if loaded is None or g.sd_running or (g.remote is not None and g.remote.streaming):
+        return None
+    return loaded, None, False
+
+
 def status(app):
     g = app.grbl
     state_word, _, sub = (g.state_text if g.connected else "Unknown").partition(":")
@@ -65,6 +77,9 @@ def status(app):
             "text": rm.last_line, "pct": None, "elapsed": _r(el, 1), "remaining": None, "errors": rm.errors, "error": "",
             "peer": rm.peer,
         }
+    prog = program(app)
+    if prog is not None:
+        prog = {"id": prog[0].id, "name": prog[0].name, "line": prog[1], "done": prog[2]}
     cam_srv = getattr(app, "camera_server", None)
     camera = None
     if cam_srv is not None and not cam_srv.error:
@@ -91,6 +106,7 @@ def status(app):
         "message": g.msg or "",
         "estop": g.estop,
         "job": job,
+        "program": prog,
         "camera": camera,
     }
 

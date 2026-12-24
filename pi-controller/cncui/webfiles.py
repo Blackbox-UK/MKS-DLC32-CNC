@@ -7,6 +7,7 @@ pause or stop a job, delete anything or send anything to the controller.
 
     GET /                        the page
     GET /api/status              what the machine is doing (status.py), read once a second by the page
+    GET /api/program/<id>        the G-code of the program in the status, for the viewer (web/viewer.js)
     GET /api/files               [{"name", "size", "mtime"}, ...]
     PUT /api/files/<name>        the file as the request body; ?replace=1 to overwrite
 
@@ -23,7 +24,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .screens.files import EXTS
-from .status import status
+from .status import program, status
 
 MAX_SIZE = 200 << 20          # bytes in one file
 KEEP_FREE = 200 << 20         # never fill the SD card further than this
@@ -31,7 +32,10 @@ CHUNK = 64 << 10
 TMP_PREFIX = ".upload-"       # hidden, so a half-received file is never listed on the screen
 BAD_CHARS = set('/\\:*?"<>|')
 
-with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "index.html"), encoding="utf-8") as _f:
+_WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+with open(os.path.join(_WEB, "viewer.js"), "rb") as _f:
+    VIEWER = _f.read()
+with open(os.path.join(_WEB, "index.html"), encoding="utf-8") as _f:
     PAGE = _f.read().replace("@EXTS@", ",".join(EXTS))
 
 
@@ -126,9 +130,9 @@ class _Body:
 
 
 class FileServer:
-    def __init__(self, root, port=80, host="", on_file=None, status=None):
+    def __init__(self, root, port=80, host="", on_file=None, status=None, program=None):
         """on_file(path) is called from a server thread after each upload; status() returns what
-        /api/status answers."""
+        /api/status answers, program() the gcode.Job for the viewer or None."""
         self.port = port
         self.error = ""
         self.httpd = None
@@ -160,6 +164,14 @@ class FileServer:
                     self._reply(200, PAGE.encode(), "text/html; charset=utf-8")
                 elif path == "/api/status" and status is not None:
                     self._reply(200, json.dumps(status()).encode())
+                elif path == "/viewer.js":
+                    self._reply(200, VIEWER, "text/javascript; charset=utf-8")
+                elif path.startswith("/api/program/") and program is not None:
+                    job = program()
+                    if job is None or path != "/api/program/" + job.id:
+                        self.send_error(404)
+                        return
+                    self._reply(200, job.text().encode("utf-8", "replace"), "text/plain; charset=utf-8")
                 elif path == "/api/files":
                     self._reply(200, json.dumps(list_files(root)).encode())
                 else:
@@ -220,7 +232,7 @@ def start_files(app):
     if not port:
         return None
     srv = FileServer(os.path.expanduser(app.cfg.get("files", "dir")), port, on_file=app.uploads.append,
-                     status=lambda: status(app))
+                     status=lambda: status(app), program=lambda: (program(app) or (None,))[0])
     if srv.error:
         app.grbl.set_msg(srv.error, True)
         return None

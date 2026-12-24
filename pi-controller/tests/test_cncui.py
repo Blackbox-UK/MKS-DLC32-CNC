@@ -521,7 +521,7 @@ class CardJobTest(unittest.TestCase):
 
     def test_status_feed(self):
         from cncui import status
-        app = type("A", (), {"grbl": self.g})()
+        app = type("A", (), {"grbl": self.g, "loaded": None})()
         self.assertTrue(self.g.start_job(make_job(demo_program() * 10)))
         self.assertTrue(wait(lambda: self.g.job.accepted > 20))
         j = status.status(app)["job"]
@@ -1093,7 +1093,7 @@ class UploadPageTest(unittest.TestCase):
     """The web page that puts G-code on the Pi."""
 
     def setUp(self):
-        from cncui.status import status
+        from cncui.status import program, status
         from cncui.webfiles import FileServer
 
         tmp = tempfile.TemporaryDirectory()
@@ -1108,7 +1108,7 @@ class UploadPageTest(unittest.TestCase):
         self.app.grbl.start()
         self.addCleanup(self.app.grbl.shutdown)
         self.srv = FileServer(self.dir, 0, "127.0.0.1", on_file=self.app.uploads.append,
-                              status=lambda: status(self.app))
+                              status=lambda: status(self.app), program=lambda: (program(self.app) or (None,))[0])
         self.addCleanup(self.srv.close)
         self.port = self.srv.httpd.server_address[1]
         self.files = next(s for s in self.app.screens if s.name == "files")
@@ -1145,6 +1145,58 @@ class UploadPageTest(unittest.TestCase):
         import json
 
         return json.loads(self.request("GET", "/api/status")[1])["job"]
+
+    def test_program_for_the_viewer(self):
+        import json
+
+        def prog():
+            return json.loads(self.request("GET", "/api/status")[1])["program"]
+
+        g = self.app.grbl
+        self.assertTrue(wait(lambda: g.connected and g.settings and g.can_move))
+        self.assertIsNone(prog())
+        self.assertEqual(self.request("GET", "/api/program/1")[0], 404)
+        self.put("a.nc", b"(first)\n\nG21 (mm)\nG1 X5 F300\n; end\nG0 X0\n")
+        self.files.select_file(os.path.join(self.dir, "a.nc"))
+        self.assertTrue(wait(lambda: self.app.loaded is not None))
+        p = prog()
+        self.assertEqual((p["name"], p["line"], p["done"]), ("a.nc", None, False))
+        self.assertEqual(self.request("GET", "/api/program/" + p["id"]), (200, b"\n\nG21\nG1 X5 F300\n\nG0 X0"))
+        g.start_job(self.app.loaded)
+        self.assertIn(prog()["line"], (3, 4, 6))
+        self.assertTrue(wait(lambda: prog()["done"]))
+        self.assertEqual(prog()["id"], p["id"])
+        g.handle_line("<Run|WPos:5.000,6.000,7.000|FS:500,8000|SD:12.50,/b.nc|SDLn:42:G1 X1>")
+        g.job = None
+        self.assertIsNone(prog())      # another program, which the Pi doesn't have
+
+    def test_viewer_reads_gcode_like_the_pi(self):
+        import json
+        import random
+        import shutil
+        import subprocess
+
+        if not shutil.which("node"):
+            self.skipTest("needs node")
+        rnd = random.Random(1)
+        own = ["G20", "G1 X1 Y.5 F10", "G91 G2 X1 Y1 R1", "G3 X-1 Y0 R-2", "G90 G21", "G2 X3 Y3 I1", "X4 Z-1", "G3 I2 J0",
+               "G18 G2 X9 Z1 I2 K1", "G17", "G53 G0 X0", "G28", "G80", "g1x5y5", "$H", "G2 X8 Y8 K1", "G38.2 Z-5", "G0 Z5"]
+        for _ in range(500):
+            own.append(rnd.choice(["G0", "G1", "G2", "G3", "", "G91", "G90"]) + "".join(
+                f" {a}{rnd.uniform(-9, 9):.3f}" for a in "XYZIJR" if rnd.random() < 0.5))
+        with open(os.path.join(self.dir, "own.nc"), "w") as f:
+            f.write("\n(note)\n".join(own))
+        web = os.path.join(HERE, "..", "cncui", "web", "viewer.js")
+        for path in (os.path.join(self.dir, "own.nc"), os.path.join(HERE, "..", "samples", "demo-engrave.nc")):
+            job = gcode.load(path)
+            out = subprocess.run(["node", "-e", "const p=require(process.argv[1]).parseGcode(require('fs').readFileSync(0,"
+                                  "'utf8'));console.log(JSON.stringify(p))", os.path.abspath(web)],
+                                 input=job.text(), capture_output=True, text=True, check=True).stdout
+            p = json.loads(out)
+            self.assertEqual((p["lines"], p["num"], p["end"]), (job.lines, job.src_line, job.seg_end))
+            self.assertEqual(p["kind"], [s[6] for s in job.segs])
+            for a, b in zip(p["seg"], [v for s in job.segs for v in s[:6]]):
+                self.assertAlmostEqual(a, b, 6)
 
     def test_progress_of_pi_and_sd_jobs(self):
         g = self.app.grbl

@@ -66,6 +66,12 @@ Every field is always present; use `null` when unknown or not applicable.
     "peer": null                    // PC sender's IP for source "pc", else null
   },
 
+  // The program the web page's G-code viewer shows, or null (Pi 0.5.7 and later). The running or last
+  // job, or the file opened on the touchscreen. Its text is at port 80, /api/program/<id>.
+  "program": {"id": "1798071000000000000", "name": "demo-engrave.nc",
+              "line": 20,           // line number being run, or where it stopped; null = not started
+              "done": false},       // true once it has finished
+
   // Optional: camera, so the monitor can find it without its own setting
   "camera": {"snapshot_port": 8080, "snapshot_path": "/snapshot.jpg"}   // or null when off / no webcam
 }

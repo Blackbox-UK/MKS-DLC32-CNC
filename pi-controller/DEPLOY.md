@@ -215,6 +215,11 @@ program. With a webcam plugged in it shows the picture too: about 5 pictures a s
 while the Pi is sending a job, so that the camera can't hold the job up. **Webcam → Full speed video**
 opens the smooth stream.
 
+**G-code viewer** shows the program with the line being run, next to the toolpath with the tool on it: green is cut,
+blue is still to cut. **Top** is the outline from above, **3D** shows the depth too. A file opened on the
+touchscreen appears there before you press Run. The position is the one the controller reports, so it doesn't
+show lost steps.
+
 USB sticks appear in **Files → Pi** as "USB: …" when plugged in. The files themselves are in
 `/home/cnc/gcode`, so PSFTP, WinSCP or `scp` work too.
 
