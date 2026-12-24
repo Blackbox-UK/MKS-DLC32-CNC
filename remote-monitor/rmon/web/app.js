@@ -53,11 +53,11 @@ function cncBody(m, now) {
   const busy = ["Run", "Hold", "Home"].includes(m.state);
   if (m.note) out.push(`<div class="banner info">${esc(m.note)}</div>`);
   const j = m.job;
-  if (j && !(j.state === "done" && !busy && j.source === "dlc32-sd")) {
+  if (j && !(j.state === "done" && !busy && j.source === "dlc32-sd" && m.source !== "pi")) {
     const elapsed = j.elapsed ?? (m.busy_since ? now - m.busy_since : null);
-    const live = ["running", "paused", "stopping"].includes(j.state);
+    const live = ["running", "paused", "stopping", "sending"].includes(j.state);
     const name = j.source === "pc" ? `PC sender${j.peer ? " " + esc(j.peer) : ""}` : esc((j.file || "").replace(/^.*\//, "") || "Job");
-    const status = {done: "Finished", aborted: "Stopped", stopping: "Stopping", paused: "Paused"}[j.state] || "";
+    const status = {done: "Finished", aborted: "Stopped", stopping: "Stopping", paused: "Paused", sending: "Copying to the SD card"}[j.state] || "";
     const from = {"dlc32-sd": "From the DLC32 SD card", pc: "Streamed by a PC through the Pi", pi: ""}[j.source] ?? "";
     out.push(`<div class="panel">
       <div class="job-title"><span class="file">${name}</span><span>${j.pct != null ? fmt(j.pct, 1) + "%" : ""}</span></div>

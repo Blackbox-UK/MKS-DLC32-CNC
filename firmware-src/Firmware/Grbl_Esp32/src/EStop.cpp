@@ -39,8 +39,7 @@ static void estopTask(void* pvParameters) {
         bool tripped = estop_sample();
         // The second case should not happen (everything is blocked while latched): stop again.
         if (tripped || (estop.latched() && in_motion() && !sys_rt_exec_state.bit.reset)) {
-            mc_reset();  // steppers and spindle off, SD job closed
-            sys_rt_exec_alarm = ExecAlarm::EStop;
+            mc_reset(ExecAlarm::EStop);  // steppers and spindle off, SD job closed
         }
         vTaskDelay(1 / portTICK_RATE_MS);
     }

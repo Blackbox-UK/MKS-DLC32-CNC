@@ -71,6 +71,12 @@ static TaskHandle_t clientCheckTaskHandle = 0;
 WebUI::InputBuffer client_buffer[CLIENT_COUNT];  // create a buffer for each client
 
 #ifdef MKS_SERIAL_SCREEN
+LinkCheck          screen_check;
+static NoiseFilter screen_filter;
+#    ifdef SCREEN_CARD_JOB
+static DoubleCommand screen_double;
+#    endif
+
 Uart ScreenUart(2);  // serial touch screen, see SCREEN_UART_* in the machine file
 #endif
 
@@ -192,11 +198,38 @@ void clientCheckTask(void* pvParameters) {
         while ((client = getClientChar(&data)) != CLIENT_ALL) {
             // Pick off realtime command characters directly from the serial stream. These characters are
             // not passed into the main buffer, but these set system state flag bits for realtime execution.
+#ifdef MKS_SERIAL_SCREEN
+            if (client == CLIENT_SCREEN) {
+#    ifdef SCREEN_CARD_JOB
+                if (data == static_cast<uint8_t>(Cmd::StatusReport)) {
+                    card_job_heard();
+                } else if (card_job.guarded() && is_realtime_command(data) && static_cast<Cmd>(data) != Cmd::FeedHold &&
+                           !screen_double.command(data, millis())) {
+                    continue;  // sent twice if it is meant
+                }
+#    endif
+                if (!is_realtime_command(data)) {
+                    screen_filter.text(data);
+                } else if (static_cast<Cmd>(data) != Cmd::StatusReport && !screen_filter.command(data, millis()) &&
+                           screen_check.active()) {
+                    continue;  // inside a job line: acted on below, unless the line goes on
+                }
+            }
+#endif
             if (is_realtime_command(data)) {
                 execute_realtime_command(static_cast<Cmd>(data), client);
             } else {
 #if defined(ENABLE_SD_CARD)
-                if (get_sd_state(false) < SDState::Busy) {
+                bool accept = get_sd_state(false) < SDState::Busy;
+#    ifdef SCREEN_CARD_JOB
+                if (client == CLIENT_SCREEN && card_job.busy()) {
+                    if (card_job.state() == CardJob::Running) {
+                        continue;  // nothing but real-time commands: the rest is noise, and must not fill the buffer
+                    }
+                    accept = true;
+                }
+#    endif
+                if (accept) {
 #endif  //ENABLE_SD_CARD
                     vTaskEnterCritical(&myMutex);
                     client_buffer[client].write(data);
@@ -206,7 +239,7 @@ void clientCheckTask(void* pvParameters) {
                     if (data == '\r' || data == '\n') {
                         grbl_sendf(client, "error %d\r\n", Error::AnotherInterfaceBusy);
                         grbl_msg_sendf(client, MsgLevel::Info, "SD card job running");
-                        if(sys.state == State::Idle) {
+                        if(sys.state == State::Idle && get_sd_state(false) != SDState::BusyJob) {
                             set_sd_state(SDState::Idle);
                         }
                     }
@@ -214,6 +247,15 @@ void clientCheckTask(void* pvParameters) {
 #endif  //ENABLE_SD_CARD
             }
         }  // if something available
+#ifdef MKS_SERIAL_SCREEN
+        int waited = screen_filter.due(millis());
+        if (waited >= 0 && screen_check.active()) {
+            execute_realtime_command(static_cast<Cmd>(waited), CLIENT_SCREEN);
+        }
+#endif
+#ifdef SCREEN_CARD_JOB
+        card_job_watch();
+#endif
         WebUI::COMMANDS::handle();
 #ifdef ENABLE_WIFI
         WebUI::wifi_config.handle();
@@ -258,11 +300,14 @@ bool is_realtime_command(uint8_t data) {
     return cmd == Cmd::Reset || cmd == Cmd::StatusReport || cmd == Cmd::CycleStart || cmd == Cmd::FeedHold;
 }
 
+volatile uint8_t reset_client = CLIENT_ALL;
+
 // Act upon a realtime character
 void execute_realtime_command(Cmd command, uint8_t client) {
     switch (command) {
         case Cmd::Reset:
             grbl_msg_sendf(CLIENT_ALL, MsgLevel::Debug, "Cmd::Reset");
+            reset_client = client;
             mc_reset();  // Call motion control reset routine.
             break;
         case Cmd::StatusReport:

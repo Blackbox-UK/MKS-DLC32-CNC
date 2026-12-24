@@ -6,6 +6,9 @@ everything else is passed through to Grbl untouched.
 import math
 import os
 import re
+import time
+
+from .check import LineChecker
 
 _WORD = re.compile(r"([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))")
 _PAREN = re.compile(r"\([^)]*\)")
@@ -21,6 +24,10 @@ def clean_line(raw):
     if s == "%":
         return ""
     return s
+
+
+def _stamp(st):
+    return st.st_ino, st.st_size, st.st_mtime_ns
 
 
 class Job:
@@ -45,6 +52,29 @@ class Job:
         self.bounds = None  # (xmin, ymin, zmin, xmax, ymax, zmax) of cutting moves (all moves if none)
         self.est_seconds = 0.0
         self.error = ""
+        self.reject = None  # (index in lines, Grbl error code) of the first line the controller would refuse
+        self.id = str(time.time_ns())   # tells the web page when it needs to fetch the program again
+        self._text = None
+        self.stamp = None   # what the file looked like when it was read, see changed()
+
+    def text(self):
+        """The lines to run on the line numbers they have in the file, and nothing on the others:
+        what the web page's G-code viewer reads."""
+        if self._text is None:
+            out = []
+            for n, s in zip(self.src_line, self.lines):
+                out.extend([""] * (n - 1 - len(out)))
+                out.append(s)
+            self._text = "\n".join(out)
+        return self._text
+
+    def changed(self):
+        """True if the file has been replaced since it was read. (A file that is gone, such as on
+        a USB stick that was pulled out, doesn't count: all of it is in memory.)"""
+        try:
+            return self.stamp is not None and _stamp(os.stat(self.path)) != self.stamp
+        except OSError:
+            return False
 
     @property
     def total(self):
@@ -62,17 +92,23 @@ def load(path, rapid_rate=1500.0, max_lines=2_000_000):
     try:
         job.size = os.path.getsize(path)
         with open(path, "r", encoding="utf-8", errors="replace") as f:
+            job.stamp = _stamp(os.fstat(f.fileno()))
             raw_lines = f.readlines()
     except OSError as e:
         job.error = str(e)
         return job
     interp = Interpreter(rapid_rate)
+    checker = LineChecker()
     for n, raw in enumerate(raw_lines, 1):
         s = clean_line(raw)
         if not s:
             continue
         job.lines.append(s)
         job.src_line.append(n)
+        if job.reject is None:
+            code = checker.check(s)
+            if code is not None:
+                job.reject = (len(job.lines) - 1, code)
         interp.execute(s, job.segs)
         job.seg_end.append(len(job.segs))
         job.t_end.append(interp.seconds)

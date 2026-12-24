@@ -56,13 +56,11 @@ void IRAM_ATTR isr_limit_switches() {
             // Check limit pin state.
             if (limits_get_state()) {
                 grbl_msg_sendf(CLIENT_ALL, MsgLevel::Debug, "Hard limits");
-                mc_reset();                                // Initiate system kill.
-                sys_rt_exec_alarm = ExecAlarm::HardLimit;  // Indicate hard limit critical event
+                mc_reset(ExecAlarm::HardLimit);  // Initiate system kill.
             }
 #    else   
             grbl_msg_sendf(CLIENT_ALL, MsgLevel::Debug, "Hard limits");
-            mc_reset();                                // Initiate system kill.
-            sys_rt_exec_alarm = ExecAlarm::HardLimit;  // Indicate hard limit critical event
+            mc_reset(ExecAlarm::HardLimit);  // Initiate system kill.
 #    endif
 #endif
         }
@@ -354,11 +352,27 @@ void limits_soft_check(float* target) {
             } while (sys.state != State::Idle);
         }
         grbl_msg_sendf(CLIENT_ALL, MsgLevel::Debug, "Soft limits");
-        mc_reset();                                // Issue system reset and ensure spindle and coolant are shutdown.
-        sys_rt_exec_alarm = ExecAlarm::SoftLimit;  // Indicate soft limit critical event
-        protocol_execute_realtime();               // Execute to enter critical event loop and system abort
+        mc_reset(ExecAlarm::SoftLimit);  // Issue system reset and ensure spindle and coolant are shutdown.
+        protocol_execute_realtime();     // Execute to enter critical event loop and system abort
         return;
     }
+}
+
+volatile AxisMask limits_tripped = 0;
+
+// Reads the switches once per ms until they give the same answer DEBOUNCE_SAMPLES times running, so that
+// electrical noise (spindle, motor cables) isn't taken for a switch. A switch that is really pressed always
+// gets there: it holds its level.
+static AxisMask limits_steady_state() {
+    const int DEBOUNCE_SAMPLES = 10;
+    AxisMask  last             = limits_get_state();
+    for (int same = 1; same < DEBOUNCE_SAMPLES;) {
+        vTaskDelay(1 / portTICK_PERIOD_MS);
+        AxisMask now = limits_get_state();
+        same         = (now == last) ? same + 1 : 1;
+        last         = now;
+    }
+    return last;
 }
 
 // this is the task
@@ -368,11 +382,11 @@ void limitCheckTask(void* pvParameters) {
         xQueueReceive(limit_sw_queue, &evt, portMAX_DELAY);  // block until receive queue
         vTaskDelay(DEBOUNCE_PERIOD / portTICK_PERIOD_MS);    // delay a while
         AxisMask switch_state;
-        switch_state = limits_get_state();
-        if (switch_state) {
-            grbl_msg_sendf(CLIENT_SERIAL, MsgLevel::Debug, "Limit Switch State %08d", switch_state);
-            mc_reset();                                // Initiate system kill.
-            sys_rt_exec_alarm = ExecAlarm::HardLimit;  // Indicate hard limit critical event
+        switch_state = limits_steady_state();
+        // The switch may have been hit during homing or an alarm that has started since the interrupt.
+        if (switch_state && sys.state != State::Alarm && sys.state != State::Homing) {
+            limits_tripped = switch_state;
+            mc_reset(ExecAlarm::HardLimit);  // Initiate system kill.
         }
         static UBaseType_t uxHighWaterMark = 0;
 #ifdef DEBUG_TASK_STACK

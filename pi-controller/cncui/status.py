@@ -18,6 +18,18 @@ def _r(v, n=3):
     return round(float(v), n)
 
 
+def program(app):
+    """(gcode.Job, line number being run or None, finished) of the program to look at: the running
+    or last job, or else the file opened on the touchscreen. None if we don't have it."""
+    g, j, loaded = app.grbl, app.grbl.job, app.loaded
+    if j is not None and (j.active or loaded is None or loaded is j.job):
+        n = j.job.src_line
+        return j.job, n[min(j.exec_line, len(n) - 1)] if n and not j.copying else None, j.state == PiJob.DONE
+    if loaded is None or g.sd_running or (g.remote is not None and g.remote.streaming):
+        return None
+    return loaded, None, False
+
+
 def status(app):
     g = app.grbl
     state_word, _, sub = (g.state_text if g.connected else "Unknown").partition(":")
@@ -36,16 +48,17 @@ def status(app):
         ln = j.exec_line
         running = j.active
         job = {
-            "source": "pi",
-            "state": "paused" if (j.state == PiJob.RUNNING and hold) else j.state,
+            "source": "dlc32-sd" if j.card else "pi",
+            "state": "sending" if (j.copying and running) else "paused" if (j.state == PiJob.RUNNING and hold) else j.state,
             "file": j.job.name,
-            "line": j.job.src_line[ln] if (running and ln < n) else None,
+            "line": j.job.src_line[ln] if (running and ln < n and not j.copying) else None,
             "lines": (j.job.src_line[-1] if j.job.src_line else n) or None,
-            "text": j.job.lines[ln] if (running and ln < n) else "",
+            "text": j.job.lines[ln] if (running and ln < n and not j.copying) else "",
             "pct": _r(j.progress * 100, 1),
             "elapsed": _r(j.elapsed, 1),
-            "remaining": _r(j.remaining, 1) if running else (0.0 if j.state == PiJob.DONE else None),
+            "remaining": None if j.copying else _r(j.remaining, 1) if running else (0.0 if j.state == PiJob.DONE else None),
             "errors": j.errors,
+            "error": j.error_msg,
             "peer": None,
         }
     elif g.sd_running:
@@ -55,15 +68,18 @@ def status(app):
             "source": "dlc32-sd", "state": "paused" if hold else "running", "file": g.sd_file.lstrip("/").split("/")[-1],
             "line": g.sd_line or None, "lines": None, "text": g.sd_line_text or "", "pct": _r(pct, 1),
             "elapsed": _r(el, 1), "remaining": _r(el * (100 - pct) / pct, 1) if pct > 1 else None,
-            "errors": 0, "peer": None,
+            "errors": 0, "error": "", "peer": None,
         }
     elif rm is not None and (rm.streaming or g.state in (G.ST_RUN, G.ST_HOLD)):
         el = (time.monotonic() - rm.stream_start) if rm.stream_start else 0.0
         job = {
             "source": "pc", "state": "paused" if hold else "running", "file": "", "line": None, "lines": None,
-            "text": rm.last_line, "pct": None, "elapsed": _r(el, 1), "remaining": None, "errors": rm.errors,
+            "text": rm.last_line, "pct": None, "elapsed": _r(el, 1), "remaining": None, "errors": rm.errors, "error": "",
             "peer": rm.peer,
         }
+    prog = program(app)
+    if prog is not None:
+        prog = {"id": prog[0].id, "name": prog[0].name, "line": prog[1], "done": prog[2]}
     cam_srv = getattr(app, "camera_server", None)
     camera = None
     if cam_srv is not None and not cam_srv.error:
@@ -90,6 +106,7 @@ def status(app):
         "message": g.msg or "",
         "estop": g.estop,
         "job": job,
+        "program": prog,
         "camera": camera,
     }
 

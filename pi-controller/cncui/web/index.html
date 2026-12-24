@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>CNC</title><style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#121212;--card:#1e1e1e;--head:#272727;--line:#383838;--dim:#aaa;--accent:#2196f3}
+body{margin:0;background:var(--bg);color:#fff;font:15px/1.45 Roboto,system-ui,"Segoe UI",sans-serif}
+button,.btn{font:inherit;font-weight:500;color:#fff;background:#383838;border:0;border-radius:4px;padding:7px 14px;cursor:pointer}
+button:hover,.btn:hover{background:#4a4a4a}
+:focus-visible,.btn:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+[hidden]{display:none!important}
+header{position:fixed;inset:0 0 auto 0;height:52px;background:var(--card);display:flex;align-items:center;gap:12px;
+padding:0 16px;z-index:2;box-shadow:0 2px 5px #0008}
+header h1{font-size:19px;font-weight:500;margin:0;flex:1}
+#state{padding:3px 12px;border-radius:12px;background:#444;font-size:14px;font-weight:500}
+#state.go{background:#1769aa}#state.idle{background:#2e7d32}#state.hold{background:#ffb300;color:#111}
+#state.bad{background:#c62828}
+nav{position:fixed;top:52px;bottom:0;left:0;width:200px;background:var(--card);padding-top:8px;z-index:1}
+nav a{display:flex;align-items:center;gap:14px;padding:13px 18px;color:#ccc;text-decoration:none;font-weight:500;
+border-left:4px solid transparent}
+nav a:hover{background:#ffffff10}
+nav a[aria-current]{color:#fff;background:#2196f326;border-left-color:var(--accent)}
+main{margin:52px 0 0 200px;padding:16px;max-width:1300px}
+#warn{background:#c62828;border-radius:4px;padding:11px 16px;margin:0 0 16px;font-weight:500}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}.cols>div{min-width:0}
+.card{background:var(--card);border-radius:4px;overflow:hidden;margin:0 0 16px;box-shadow:0 1px 4px #0007}
+.card h2{display:flex;align-items:center;gap:10px;margin:0;background:var(--head);height:48px;padding:0 16px;font-size:16px;font-weight:500}
+.card h2 a,.card h2 .btn{margin-left:auto;font-size:14px}.card h2 a{color:#6ab7f5}
+.body{padding:16px}
+.old{opacity:.45}
+#file{font-size:17px;font-weight:500;overflow-wrap:anywhere}.dim{color:var(--dim)}
+#bar{display:flex;align-items:center;gap:14px;margin:12px 0 0}
+#pct{font-size:22px;font-weight:500;min-width:2.8em;text-align:right}
+progress{flex:1;min-width:0;height:8px;appearance:none;border:0;border-radius:4px;overflow:hidden;background:#3a3a3a}
+progress::-webkit-progress-bar{background:#3a3a3a}progress::-webkit-progress-value{background:var(--accent)}
+progress::-moz-progress-bar{background:var(--accent)}
+dl{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:0}dl.three{grid-template-columns:repeat(3,1fr)}
+#job dl{margin-top:16px}
+dt{color:var(--dim);font-size:13px}dd{margin:0;font-size:16px;font-variant-numeric:tabular-nums}
+.big dd{font-size:24px}.big small{display:block;font-size:13px;color:var(--dim)}
+#code{margin-top:14px;padding:8px 12px;background:#121212;border-radius:4px;font:14px Consolas,ui-monospace,monospace;
+overflow-wrap:anywhere;min-height:2.6em}
+.cam{position:relative;aspect-ratio:4/3;background:#000;display:grid;place-items:center}
+.cam img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.cam img:not([src]){visibility:hidden}
+#v-webcam .cam{max-height:calc(100vh - 160px);width:100%}
+#pick{position:absolute;opacity:0;width:1px;height:1px}
+#log div{padding:8px 16px;overflow-wrap:anywhere;border-bottom:1px solid var(--line)}.ok{color:#81c784}.err{color:#ff8a80}
+table{width:100%;border-collapse:collapse}th{text-align:left;color:var(--dim);font-size:13px;font-weight:500}
+th,td{padding:11px 16px;border-bottom:1px solid var(--line)}td:first-child{overflow-wrap:anywhere}
+th+th,td+td{text-align:right;white-space:nowrap}td+td{color:var(--dim)}
+.split{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px}
+.split .card{margin:0;height:calc(100vh - 170px);min-height:380px;display:flex;flex-direction:column}
+#v-viewer .card h2{flex:none}
+#vnote{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#vprog{min-width:90px}
+#path-file{color:var(--dim);font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tools{margin-left:auto;display:flex;gap:6px;flex:none}.tools button{padding:5px 11px;font-size:14px}
+.tools [aria-pressed=true]{background:#1769aa}
+.stage{position:relative;flex:1;min-height:0;background:#121212}
+#path{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+.stage p{position:absolute;margin:0;pointer-events:none;font-size:13px;color:var(--dim)}
+#pos{top:10px;left:14px;font-size:16px!important;color:#fff!important;font-variant-numeric:tabular-nums}
+#pos b{color:var(--dim);font-weight:500;margin-right:6px}#pos span{display:inline-block;min-width:4.6em}
+#path-note{inset:40% 10% auto;text-align:center;font-size:15px!important}
+#key{bottom:0;left:0;right:0;padding:6px 14px 8px;background:#121212cc;display:flex;flex-wrap:wrap;gap:2px 16px}
+#key i{display:inline-block;width:16px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+#code-list{flex:1;min-height:0;overflow:auto;position:relative;font:14px/22px Consolas,ui-monospace,monospace;overscroll-behavior:contain}
+#code-rows{position:relative}
+#code-rows div{position:absolute;left:0;min-width:100%;height:22px;padding-right:12px;white-space:pre}
+#code-rows b{display:inline-block;width:4.2em;margin-right:12px;text-align:right;font-weight:400;color:#777}
+#code-rows .past{color:#7a9c80}#code-rows .at{background:#1769aa;color:#fff}#code-rows .at b{color:#fff}
+#drop{position:fixed;inset:0;z-index:3;background:#000a;display:grid;place-items:center;font-size:24px;border:4px dashed var(--accent);pointer-events:none}
+@media(max-width:1000px){.cols{grid-template-columns:1fr;gap:0}}
+@media(max-width:1000px){.split{grid-template-columns:1fr}.split .card{height:62vh}.split .card+.card{height:300px;min-height:0}}
+@media(max-width:760px){
+#hint{display:none}nav{top:auto;right:0;width:auto;display:flex;padding:0;box-shadow:0 -2px 5px #0008}
+nav a{flex:1;flex-direction:column;gap:2px;padding:7px 4px;font-size:12px;border-left:0;border-top:3px solid transparent}
+nav a[aria-current]{border-top-color:var(--accent)}
+main{margin-left:0;padding:12px 12px 76px}dl{grid-template-columns:repeat(2,1fr)}th,td{padding:10px 8px}
+#v-files .when{display:none}}
+</style></head><body>
+<header><svg viewBox="0 0 24 24" style="color:#6ab7f5"><path d="M8 3h8v6H8zM10 9v5l2 3 2-3V9M4 21h16"/></svg>
+<h1>CNC</h1><span id="state">&hellip;</span></header>
+<nav>
+<a href="#dashboard"><svg viewBox="0 0 24 24"><path d="M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z"/></svg>Dashboard</a>
+<a href="#viewer"><svg viewBox="0 0 24 24"><path d="M4 20V8l8-5 8 5v8l-8 5-3-2M4 8l8 5 8-5M12 13v8"/></svg>G-code viewer</a>
+<a href="#webcam" id="nav-cam" hidden><svg viewBox="0 0 24 24"><path d="M3 7h12v10H3zM15 11l6-4v10l-6-4z"/></svg>Webcam</a>
+<a href="#files"><svg viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H6zM14 3v5h5M9 13h6M9 17h6"/></svg>G-code files</a>
+</nav>
+<main>
+<div id="warn" role="alert" hidden></div>
+<section id="v-dashboard"><div class="cols"><div>
+ <div class="card"><h2>Status</h2><div class="body live"><div id="file">Connecting to the Pi</div><div id="note" class="dim"></div>
+ <div id="job" hidden><div id="bar"><progress id="prog" max="100" aria-label="Job progress"></progress><span id="pct"></span></div>
+ <dl><div><dt>Elapsed</dt><dd id="el"></dd></div><div><dt>Time left</dt><dd id="left"></dd></div>
+ <div><dt>Finishes at</dt><dd id="eta"></dd></div><div><dt>Line</dt><dd id="line"></dd></div></dl>
+ <div id="code"></div></div></div></div>
+ <div class="card"><h2>Position</h2><div class="body live"><dl class="three big">
+ <div><dt>X</dt><dd id="x">-</dd><small id="mx"></small></div><div><dt>Y</dt><dd id="y">-</dd><small id="my"></small></div>
+ <div><dt>Z</dt><dd id="z">-</dd><small id="mz"></small></div></dl></div></div>
+</div><div>
+ <div class="card" id="cam-card" hidden><h2>Webcam</h2><div class="cam"><span class="dim">Waiting for a picture</span><img alt="Live picture of the machine"></div></div>
+ <div class="card"><h2>Feed and spindle</h2><div class="body live"><dl>
+ <div><dt>Feed</dt><dd id="feed">-</dd></div><div><dt>Feed override</dt><dd id="fov">-</dd></div>
+ <div><dt>Spindle</dt><dd id="rpm">-</dd></div><div><dt>Spindle override</dt><dd id="sov">-</dd></div></dl></div></div>
+</div></div></section>
+<section id="v-viewer" hidden><div class="card" style="height:auto;padding:0 16px"><div style="display:flex;align-items:center;gap:14px;height:48px">
+<span id="vnote" class="dim">&nbsp;</span><progress id="vprog" max="100" value="0" aria-label="Job progress"></progress><span id="vpct"></span></div></div>
+<div class="split"><div class="card"><h2>Toolpath <span id="path-file"></span><span class="tools">
+<button id="m-top">Top</button><button id="m-3d">3D</button><button id="m-fit">Fit</button></span></h2>
+<div class="stage"><canvas id="path" aria-label="Toolpath and tool position"></canvas>
+<p id="pos"><b>X</b><span id="px">-</span> <b>Y</b><span id="py">-</span> <b>Z</b><span id="pz">-</span></p><p id="path-note"></p>
+<p id="key"><span><i style="background:#4cd07d"></i>Cut</span><span><i style="background:#4aa3f0"></i>Still to cut</span>
+<span><i style="background:#6b6b6b"></i>Above the work</span><span><i style="background:#ffc53d"></i>Tool</span><span id="grid"></span>
+<span id="hint" style="margin-left:auto"></span></p></div></div>
+<div class="card"><h2>G-code <span class="tools"><button id="follow" hidden>Follow</button></span></h2>
+<div id="code-list" tabindex="0" aria-label="G-code"><div id="code-rows"></div></div></div></div></section>
+<section id="v-webcam" hidden><div class="card"><h2>Webcam <a id="full" target="_blank" rel="noopener">Full speed video</a></h2>
+<div class="cam"><span class="dim">Waiting for a picture</span><img alt="Live picture of the machine"></div></div></section>
+<section id="v-files" hidden><div class="card"><h2>G-code files <label class="btn">Upload
+<input id="pick" type="file" multiple accept="@EXTS@"></label></h2>
+<div id="log" role="status"></div>
+<table><thead><tr><th>Name</th><th>Size</th><th class="when">Added</th></tr></thead><tbody id="list"></tbody></table></div>
+<p class="dim">You can also drop files anywhere on this page. They show up on the touchscreen under Files, Pi. Jobs are started there, not from here.</p></section>
+</main>
+<div id="drop" hidden>Drop G-code files to upload</div>
+<script src="/viewer.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const text = (id, t) => { if ($(id).textContent !== t) $(id).textContent = t; };
+const size = n => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : n >= 1024 ? Math.round(n / 1024) + " KB" : n + " B";
+const time = s => {
+  s = Math.max(0, Math.round(s));
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, p = n => String(n).padStart(2, "0");
+  return (h ? h + ":" + p(m) : m) + ":" + p(s % 60);
+};
+
+// ---- pages
+let view = "";
+function go() {
+  view = ["viewer", "webcam", "files"].find(v => "#" + v === location.hash) || "dashboard";
+  for (const v of ["dashboard", "viewer", "webcam", "files"]) $("v-" + v).hidden = v !== view;
+  document.querySelectorAll("nav a").forEach(a =>
+    a.hash === "#" + view ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+  if (view === "files") list();
+  if (view === "viewer") poll();
+  picture();
+}
+
+// ---- status
+const NOTE = {running: "Running", paused: "Paused", stopping: "Stopping", done: "Finished", aborted: "Stopped before the end",
+  sending: "Copying to the controller, nothing is being cut yet"};
+const FROM = {"dlc32-sd": "from the controller's SD card", pc: "sent by a PC"};
+
+function show(d) {
+  const j = d.job, off = d.link !== "online", ended = j && (j.state === "done" || j.state === "aborted");
+  let warn = "";
+  if (d.estop && /answering|restart/i.test(d.message || "")) warn = "Controller stopped. " + d.message;
+  else if (d.estop) warn = "Emergency stop. " + (d.estop === "active" ? "The button is pressed." : "The button is released: reset on the touchscreen.");
+  else if (off) warn = "The Pi has no link to the controller";
+  else if (d.alarm) warn = "Alarm" + (d.alarm.code ? " " + d.alarm.code : "") + ": " + d.alarm.text;
+  else if (j && j.error && j.error !== "Stopped") warn = "Job stopped itself. " + j.error;
+  $("warn").hidden = !warn;
+  text("warn", warn);
+  text("state", d.estop ? "E-stop" : off ? "No link" : d.state);
+  $("state").className = d.estop || off || d.state === "Alarm" ? "bad" : d.state === "Idle" ? "idle" :
+    d.state === "Hold" || d.state === "Door" ? "hold" : "go";
+  document.querySelectorAll(".live").forEach(e => e.classList.remove("old"));
+  $("job").hidden = !j;
+  text("file", j ? j.file || "Job from a PC" : "No job running");
+  text("note", j ? [NOTE[j.state] || j.state, j.file && j.state !== "sending" && FROM[j.source]].filter(Boolean).join(", ") : "");
+  if (j) {
+    const pct = j.pct == null ? null : j.state === "done" ? 100 : Math.min(99, Math.floor(j.pct));
+    const left = ended ? null : j.remaining;
+    $("bar").hidden = pct == null;
+    $("prog").value = pct || 0;
+    text("pct", pct + "%");
+    text("el", j.elapsed == null ? "-" : time(j.elapsed));
+    text("left", left == null ? "-" : time(left));
+    text("eta", left == null || j.state !== "running" ? "-" :
+      new Date(Date.now() + left * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}));
+    text("line", j.line == null ? (j.lines ? j.lines + " in all" : "-") : j.line + (j.lines ? " of " + j.lines : ""));
+    $("code").hidden = ended || !j.text;
+    text("code", j.text || "");
+    document.title = (pct == null || ended ? NOTE[j.state] || j.state : pct + "%") + " " + (j.file || "CNC");
+  } else document.title = "CNC";
+  ["x", "y", "z"].forEach((a, i) => {
+    text(a, off ? "-" : d.wpos[i].toFixed(3));
+    text("m" + a, off ? "" : "machine " + d.mpos[i].toFixed(3));
+  });
+  text("feed", off ? "-" : Math.round(d.feed) + " mm/min");
+  text("rpm", off ? "-" : d.spindle_on ? Math.round(d.spindle) + " rpm" : "Off");
+  text("fov", off ? "-" : d.ov[0] + "%");
+  text("sov", off ? "-" : d.ov[2] + "%");
+  if (view === "viewer") viewer.update(d);
+  // the viewer may already show the next file, while the job is still the last one
+  const mine = j && (!ended || !d.program || d.program.line !== null);
+  text("vnote", mine ? $("note").textContent : d.program ? "Not started" : "No job running");
+  $("vprog").value = mine && j.pct != null ? $("prog").value : 0;
+  text("vpct", mine && j.pct != null ? $("pct").textContent : "");
+  const cam = d.camera ? "http://" + location.hostname + ":" + d.camera.snapshot_port : "";
+  if (cam !== camera) {
+    camera = cam;
+    $("cam-card").hidden = $("nav-cam").hidden = !cam;
+    $("full").href = cam + "/";
+    picture();
+  }
+}
+
+let timer, asking = false;
+async function poll() {
+  clearTimeout(timer);
+  if (asking || document.hidden) return;
+  asking = true;
+  try {
+    const r = await fetch("/api/status", {cache: "no-store", signal: AbortSignal.timeout(5000)});
+    if (!r.ok) throw 0;
+    show(await r.json());
+  } catch (e) {
+    $("warn").hidden = false;
+    text("warn", "Can't reach the Pi. What is shown here may be out of date.");
+    text("state", "Offline");
+    $("state").className = "bad";
+    document.querySelectorAll(".live").forEach(e => e.classList.add("old"));
+    document.title = "Offline CNC";
+  }
+  asking = false;
+  timer = setTimeout(poll, view === "viewer" ? viewer.PERIOD : 1000);
+}
+
+// ---- webcam: one picture at a time, the next once this one is here. The Pi sets the pace: it
+// makes fewer while it is sending a job (camera.py).
+let camera = "", picTimer, picRun = 0;
+function picture() {
+  clearTimeout(picTimer);
+  const run = ++picRun, box = document.querySelector("#v-" + view + " .cam");
+  if (!camera || !box || document.hidden) return;
+  const img = box.querySelector("img"), next = new Image();
+  const again = ms => { if (run === picRun) picTimer = setTimeout(picture, ms); };
+  next.onload = () => { if (run === picRun) img.src = next.src; again(50); };
+  next.onerror = () => { if (run === picRun) img.removeAttribute("src"); again(3000); };
+  next.src = camera + "/snapshot.jpg?t=" + Date.now();
+}
+
+// ---- files
+let names = new Set(), queue = Promise.resolve();
+function row(...cells) {
+  const tr = document.createElement("tr");
+  cells.forEach((t, i) => { const td = tr.insertCell(); td.textContent = t; if (i === 2) td.className = "when"; });
+  return tr;
+}
+async function list() {
+  try {
+    const r = await fetch("/api/files", {cache: "no-store"});
+    if (!r.ok) throw 0;
+    const files = await r.json();
+    names = new Set(files.map(f => f.name));
+    $("list").replaceChildren(...files.map(f => row(f.name, size(f.size),
+      new Date(f.mtime * 1000).toLocaleString([], {dateStyle: "medium", timeStyle: "short"}))));
+    if (!files.length) $("list").append(row("No G-code files yet"));
+  } catch (e) {
+    $("list").replaceChildren(row("Can't reach the Pi. Reload the page to try again."));
+  }
+}
+
+function put(file, replace, line) {
+  return new Promise(done => {
+    const x = new XMLHttpRequest();
+    x.open("PUT", "/api/files/" + encodeURIComponent(file.name) + (replace ? "?replace=1" : ""));
+    x.upload.onprogress = e => {
+      if (e.lengthComputable) line.textContent = file.name + ": " + Math.floor(100 * e.loaded / e.total) + "%";
+    };
+    x.onload = () => {
+      let m = "";
+      try { m = JSON.parse(x.responseText).message; } catch (e) {}
+      done([x.status, m || "error " + x.status]);
+    };
+    x.onerror = () => done([0, "the connection to the Pi was lost, so the file was not saved"]);
+    x.send(file);
+  });
+}
+
+async function send(file) {
+  const line = document.createElement("div");
+  line.textContent = file.name + ": waiting";
+  $("log").append(line);
+  await list();
+  let replace = false, st = 409, msg = "";
+  while (st === 409) {
+    if (names.has(file.name) && !replace) {
+      if (!confirm(file.name + " is already on the Pi. Replace it?")) {
+        line.textContent = file.name + ": not sent, the one on the Pi was kept";
+        return;
+      }
+      replace = true;
+    }
+    [st, msg] = await put(file, replace, line);
+    if (st === 409) {
+      if (replace) break;
+      names.add(file.name);
+    }
+  }
+  line.className = st === 200 ? "ok" : "err";
+  line.textContent = file.name + ": " + msg;
+  await list();
+}
+
+function add(files) {
+  location.hash = "files";
+  for (const f of [...files]) queue = queue.then(() => send(f));
+}
+$("pick").onchange = e => { add(e.target.files); e.target.value = ""; };
+addEventListener("dragover", e => { e.preventDefault(); $("drop").hidden = !e.dataTransfer.types.includes("Files"); });
+addEventListener("dragleave", e => { if (!e.relatedTarget) $("drop").hidden = true; });
+addEventListener("drop", e => { e.preventDefault(); $("drop").hidden = true; add(e.dataTransfer.files); });
+
+addEventListener("hashchange", go);
+document.addEventListener("visibilitychange", () => { poll(); picture(); });
+go();
+poll();
+</script></body></html>
